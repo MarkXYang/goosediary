@@ -57,6 +57,33 @@ Interactive OS-dependent features that require a desktop session:
    - Run `./build/goosediary add -t "Interactive"` (without `-m`), type multiple lines, press `Ctrl-D` → verify entry is saved cleanly.
 4. **Database Durability & Schema Inspection:**
    - Inspect `~/.goosediary/diary.db` with `sqlite3` CLI (`PRAGMA integrity_check;`) → returns `ok`.
+5. **LAN / Private Cloud Sync (Live Server Test):**
+   - Start the sync server on your host/LAN IP (default port `8080`):
+     ```bash
+     # Option A: Local dev mode (SQLite, no Docker)
+     GOOSEDIARY_TOKEN=<password> python3 server/sync_server.py
+
+     # Option B: Private cloud mode (Docker + PostgreSQL)
+     cd server && GOOSEDIARY_TOKEN=<password> docker compose up -d --build
+     ```
+   - Verify the server is reachable:
+     ```bash
+     curl http://<host-ip>:8080/health
+     ```
+     Expected: `{"status": "ok", ...}`
+   - Configure the CLI (always include scheme `http://` and port `:8080`) and verify status:
+     ```bash
+     goosediary sync config --url http://<host-ip>:8080 --token <password>
+     goosediary sync status
+     ```
+     Expected: Shows `Remote URL: http://<host-ip>:8080`, `Auth token: (configured)`, and pending entry/attachment counts.
+   - Run full sync:
+     ```bash
+     goosediary sync --full
+     ```
+     Expected: `Sync complete:` with pushed/pulled entry and media counts and updated `Last sync` timestamp.
+   - Negative check (unreachable server / omitted port):
+     - Configuring `--url <host-ip>` without `:8080` (or stopping the server) and running `goosediary sync --full` cleanly reports `error: sync push failed (HTTP 0):` without corrupting local data.
 
 ---
 
