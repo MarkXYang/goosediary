@@ -84,6 +84,12 @@ Interactive OS-dependent features that require a desktop session:
      Expected: `Sync complete:` with pushed/pulled entry and media counts and updated `Last sync` timestamp.
    - Negative check (unreachable server / omitted port):
      - Configuring `--url <host-ip>` without `:8080` (or stopping the server) and running `goosediary sync --full` cleanly reports `error: sync push failed (HTTP 0):` without corrupting local data.
+6. **Desktop GUI (`build/goosediary-gui`, Phase 3):**
+   - Build and launch: `make gui && ./build/goosediary-gui`
+   - Click **+ New**, enter title, mood, tags, and multi-line body, click **Save** → verify entry appears in left timeline and persists after restart.
+   - Type in the top-left **Search diary (FTS5)…** box → verify timeline filters live.
+   - Click **Attach…**, pick a `.png`/`.jpg` and a `.mp4` → verify image renders an inline thumbnail and video shows a card with **Play** (opens OS player) and **×** (removes attachment).
+   - Click the gear icon (**Sync Settings**), enter `http://<host-ip>:8080` and token, click **Save Settings**, then click **Sync** → verify status bar reports pushed/pulled counts and timeline refreshes.
 
 ---
 

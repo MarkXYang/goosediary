@@ -5,6 +5,7 @@ SQLITE_FLAGS := -O2 -DSQLITE_ENABLE_FTS5 -DSQLITE_THREADSAFE=1
 
 BUILD_DIR  := build
 TARGET     := $(BUILD_DIR)/goosediary
+GUI_TARGET := $(BUILD_DIR)/goosediary-gui
 
 SQLITE_SRC := third_party/sqlite/sqlite3.c
 SQLITE_OBJ := $(BUILD_DIR)/sqlite3.o
@@ -13,10 +14,16 @@ SHIM_OBJ   := $(BUILD_DIR)/diary_shim.o
 RT_SRC     := $(BUILD_DIR)/goose_runtime.c
 RT_OBJ     := $(BUILD_DIR)/goose_runtime.o
 APP_C      := $(BUILD_DIR)/goosediary.c
+GUI_C      := $(BUILD_DIR)/goosediary_gui.c
+GUI_HOST_O := $(BUILD_DIR)/gtk_host.o
 
 GOOSE_SRCS := main.goose core/diary.goose cli/app.goose
+GUI_SRCS   := gui_main.goose core/diary.goose desktop-gui/gtk_glue.h
 
-.PHONY: all clean test
+GTK_CFLAGS = $(shell pkg-config --cflags gtk4)
+GTK_LIBS   = $(shell pkg-config --libs gtk4)
+
+.PHONY: all gui clean test
 
 all: $(TARGET)
 
@@ -40,6 +47,17 @@ $(APP_C): $(GOOSE_SRCS) core/c_shims/diary_shim.h | $(BUILD_DIR)
 
 $(TARGET): $(APP_C) $(RT_OBJ) $(SHIM_OBJ) $(SQLITE_OBJ)
 	$(CC) -O2 $(APP_C) $(RT_OBJ) $(SHIM_OBJ) $(SQLITE_OBJ) -o $@ -lm -pthread -ldl
+
+gui: $(GUI_TARGET)
+
+$(GUI_C): $(GUI_SRCS) core/c_shims/diary_shim.h | $(BUILD_DIR)
+	$(GOOSE) --include $(CURDIR)/core/c_shims/diary_shim.h --include $(CURDIR)/desktop-gui/gtk_glue.h -o $@ gui_main.goose
+
+$(GUI_HOST_O): desktop-gui/gtk_host.c desktop-gui/gtk_glue.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
+$(GUI_TARGET): $(GUI_C) $(GUI_HOST_O) $(RT_OBJ) $(SHIM_OBJ) $(SQLITE_OBJ)
+	$(CC) -O2 $(GUI_C) $(GUI_HOST_O) $(RT_OBJ) $(SHIM_OBJ) $(SQLITE_OBJ) -o $@ $(GTK_LIBS) -lm -pthread -ldl
 
 clean:
 	rm -rf $(BUILD_DIR)

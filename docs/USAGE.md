@@ -13,8 +13,16 @@
 ### Build
 ```bash
 cd /home/mark/projects/goosediary
-make
+make        # Builds CLI: build/goosediary
+make gui    # Builds Desktop GUI (requires libgtk-4-dev): build/goosediary-gui
 ```
+
+To launch the Desktop GUI:
+```bash
+./build/goosediary-gui
+./build/goosediary-gui --dir /path/to/my-diary
+```
+The GUI shares the exact same `~/.goosediary/diary.db` and `media/` folder as the CLI, and includes live FTS5 search, a multi-line editor, inline picture thumbnails, video playback launch, **Attach…** file picker, **Sync**, and **Sync Settings** (gear icon).
 
 If your Goose binary is in another location:
 ```bash
