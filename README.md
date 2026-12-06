@@ -1,0 +1,85 @@
+# goosediary
+
+A cross-platform personal diary written in **Goose** with an offline-first **SQLite3 (FTS5)** database and content-addressed **picture & video** attachment storage, architected for future **PostgreSQL private cloud sync**, **Desktop GUI**, and **Android**.
+
+## Architecture
+
+```
+goosediary/
+├── main.goose                  # CLI entry point
+├── core/
+│   ├── diary.goose             # Shared Goose core library (CLI, future GUI & Android JNI)
+│   └── c_shims/
+│       ├── diary_shim.h        # Thin Goose FFI bridge
+│       └── diary_shim.c        # Pure C SQLite3 + FTS5 + SHA-256 + UUIDv4 + OS helpers
+├── cli/
+│   └── app.goose               # Phase 1 Desktop CLI
+├── third_party/
+│   └── sqlite/                 # Embedded SQLite3 amalgamation (FTS5 enabled)
+└── Makefile
+```
+
+### Roadmap
+- **Phase 1 (Current):** Shared Goose core + embedded SQLite3 (WAL + FTS5) + content-addressed picture/video attachments + Desktop CLI.
+- **Phase 2:** Cloud & Private Cloud Sync — PostgreSQL-backed self-hosted sync server + S3-compatible media storage (works with Google Cloud Storage and self-hosted MinIO/Garage).
+- **Phase 3:** Desktop GUI built on `core/diary.goose`.
+- **Phase 4:** Android app (Kotlin + Jetpack Compose + Media3/ExoPlayer) syncing with the same schema & backend.
+
+## Documentation
+- **[Usage Guide](docs/USAGE.md)** — Full command reference, media handling, `--json` scripting, and backup instructions.
+- **[Test Plan & Verification](docs/TESTING.md)** — Automated test suite (`make test`), test matrix, and verification results.
+
+## Build
+
+```bash
+make
+```
+
+Override the Goose compiler path if needed:
+```bash
+make GOOSE=/path/to/goose
+```
+
+## Usage
+
+By default, data is stored in `~/.goosediary/` (`diary.db` + `media/`). Override with `GOOSEDIARY_DIR` or `--dir <path>`.
+
+```bash
+# Create an entry with tags, mood, and a picture/video attachment
+./build/goosediary add -t "Weekend Hike" -m "Great views from the ridge!" \
+  --mood happy --tag outdoors --tag travel --attach photo.jpg --attach clip.mp4
+
+# List recent entries (or filter by tag)
+./build/goosediary list
+./build/goosediary list --tag travel
+
+# View a full entry with attachments
+./build/goosediary view 1
+
+# Full-text search (SQLite FTS5)
+./build/goosediary search "ridge"
+
+# Attach more pictures or videos to an entry
+./build/goosediary attach 1 sunset.png
+
+# List attachments and open one in the OS viewer
+./build/goosediary media 1
+./build/goosediary open 1
+
+# Edit an entry (inline or in $EDITOR)
+./build/goosediary edit 1 -t "Weekend Hike (Updated)" --tag "outdoors,hiking"
+./build/goosediary edit 1 --editor
+
+# Export an entry to Markdown
+./build/goosediary export 1
+
+# Soft-delete (sync tombstone) or permanently delete
+./build/goosediary delete 1
+./build/goosediary delete 1 --hard
+
+# Database and media stats
+./build/goosediary stats
+
+# Machine-readable JSON output for scripts / GUI
+./build/goosediary --json list
+```
