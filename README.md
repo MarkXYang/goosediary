@@ -20,9 +20,9 @@ goosediary/
 ```
 
 ### Roadmap
-- **Phase 1 (Current):** Shared Goose core + embedded SQLite3 (WAL + FTS5) + content-addressed picture/video attachments + Desktop CLI.
-- **Phase 2:** Cloud & Private Cloud Sync — PostgreSQL-backed self-hosted sync server + S3-compatible media storage (works with Google Cloud Storage and self-hosted MinIO/Garage).
-- **Phase 3:** Desktop GUI built on `core/diary.goose`.
+- **Phase 1 (Done):** Shared Goose core + embedded SQLite3 (WAL + FTS5) + content-addressed picture/video attachments + Desktop CLI.
+- **Phase 2 (Done):** Cloud & Private Cloud Sync — PostgreSQL-backed self-hosted sync server ([server/](server/README.md)) + S3-compatible media storage (Google Cloud Storage / MinIO / local disk) + bidirectional `goosediary sync` CLI.
+- **Phase 3 (Next):** Desktop GUI built on `core/diary.goose`.
 - **Phase 4:** Android app (Kotlin + Jetpack Compose + Media3/ExoPlayer) syncing with the same schema & backend.
 
 ## Documentation

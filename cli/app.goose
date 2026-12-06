@@ -98,6 +98,10 @@ fn print_help() {
     print("  rm-media <att_id>       Remove an attachment (--hard for permanent)");
     print("  export <id>             Export an entry as Markdown to stdout");
     print("  stats                   Show diary database and media statistics");
+    print("  sync [subcmd]           Sync entries & media with cloud / private cloud");
+    print("      sync config --url <url> [--token <secret>]");
+    print("      sync status");
+    print("      sync [now] [--url <url>] [--token <secret>] [--full]");
     print("  help                    Show this help message");
 }
 
@@ -701,6 +705,110 @@ fn cmd_stats(data_dir: const u8[:], as_json: bool) {
     print_stats(out, data_dir, as_json);
 }
 
+fn cmd_sync(cmd_args: u8[:][:], data_dir: const u8[:], as_json: bool) {
+    if cmd_args.len >= 1 && cmd_args[0] == "config" {
+        var url: u8[>..] = [];
+        var token: u8[>..] = [];
+        var set_token = false;
+        var i = 1;
+        while i < cmd_args.len {
+            let a = cmd_args[i];
+            if a == "--url" && i + 1 < cmd_args.len {
+                url.clear();
+                url.append(cmd_args[i + 1]);
+                i += 2;
+            } else if a == "--token" && i + 1 < cmd_args.len {
+                token.clear();
+                token.append(cmd_args[i + 1]);
+                set_token = true;
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+        if url.len == 0 && !set_token {
+            print_err("usage: goosediary sync config --url <http://host:8080> [--token <secret>]");
+            return;
+        }
+        if !diary::sync_set_config(url, token, set_token) {
+            print_err(diary::last_error());
+            return;
+        }
+        print("Saved sync configuration.");
+        return;
+    }
+
+    if cmd_args.len >= 1 && cmd_args[0] == "status" {
+        var out: u8[>..] = [];
+        if !diary::sync_config_json(out) {
+            print_err(diary::last_error());
+            return;
+        }
+        if as_json {
+            print(out);
+            return;
+        }
+        var doc: json::Node[>..] = [];
+        var dec: u8[>..] = [];
+        let root, perr = json::parse(out, doc, dec);
+        guard root else { print_err(perr); return; }
+        let url = j_str(root, "remote_url");
+        let last = j_i64(root, "last_sync_at");
+        print("Sync Status:");
+        print("  Remote URL:          ", if url.len > 0 { url } else { "(not configured)" });
+        print("  Auth token:          ", if j_bool(root, "has_token") { "(configured)" } else { "(none)" });
+        let last_str: u8[>..] = if last > 0 { diary::format_time(last) } else { "never" };
+        print("  Last sync:           ", last_str);
+        print("  Pending entries:     ", j_i64(root, "pending_entries"));
+        print("  Pending attachments: ", j_i64(root, "pending_attachments"));
+        return;
+    }
+
+    // Default: sync [now]
+    var url: u8[>..] = [];
+    var token: u8[>..] = [];
+    var full = false;
+    var i = 0;
+    if cmd_args.len >= 1 && cmd_args[0] == "now" { i = 1; }
+    while i < cmd_args.len {
+        let a = cmd_args[i];
+        if a == "--url" && i + 1 < cmd_args.len {
+            url.clear();
+            url.append(cmd_args[i + 1]);
+            i += 2;
+        } else if a == "--token" && i + 1 < cmd_args.len {
+            token.clear();
+            token.append(cmd_args[i + 1]);
+            i += 2;
+        } else if a == "--full" {
+            full = true;
+            i += 1;
+        } else {
+            i += 1;
+        }
+    }
+
+    var summary: u8[>..] = [];
+    var serr: u8[>..] = [];
+    if !diary::sync_now(data_dir, url, token, full, summary, serr) {
+        print_err(serr);
+        return;
+    }
+    if as_json {
+        print(summary);
+        return;
+    }
+    var doc: json::Node[>..] = [];
+    var dec: u8[>..] = [];
+    let root, _ = json::parse(summary, doc, dec);
+    if root {
+        print("Sync complete:");
+        print("  Pushed:     ", j_i64(root, "pushed_entries"), " entries, ", j_i64(root, "pushed_attachments"), " attachments (", j_i64(root, "uploaded_media"), " media uploaded)");
+        print("  Pulled:     ", j_i64(root, "pulled_entries"), " entries, ", j_i64(root, "pulled_attachments"), " attachments (", j_i64(root, "downloaded_media"), " media downloaded)");
+        print("  Server ts:  ", diary::format_time(j_i64(root, "server_time")));
+    }
+}
+
 // ---- Entry point ----
 
 fn run() {
@@ -761,6 +869,8 @@ fn run() {
         cmd_export(cmd_args);
     } else if cmd == "stats" {
         cmd_stats(data_dir, as_json);
+    } else if cmd == "sync" {
+        cmd_sync(cmd_args, data_dir, as_json);
     } else {
         print_err(str("unknown command: ", cmd));
         print_help();

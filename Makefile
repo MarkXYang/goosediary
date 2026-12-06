@@ -29,7 +29,7 @@ $(SQLITE_OBJ): $(SQLITE_SRC) | $(BUILD_DIR)
 $(SHIM_OBJ): $(SHIM_SRC) core/c_shims/diary_shim.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(RT_SRC): | $(BUILD_DIR)
+$(RT_SRC): $(GOOSE) | $(BUILD_DIR)
 	$(GOOSE) --emit-runtime $@
 
 $(RT_OBJ): $(RT_SRC) | $(BUILD_DIR)
@@ -46,3 +46,4 @@ clean:
 
 test: $(TARGET)
 	@bash tests/run_tests.sh
+	@bash tests/test_sync.sh

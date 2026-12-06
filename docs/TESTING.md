@@ -64,19 +64,17 @@ Interactive OS-dependent features that require a desktop session:
 
 - **Date:** 2026-12-06
 - **Command:** `make test`
-- **Result:** **38 / 38 assertions passed, 0 failed**
+- **Phase 1 Result (`tests/run_tests.sh`):** **38 / 38 assertions passed, 0 failed**
+- **Phase 2 Result (`tests/test_sync.sh`):** **17 / 17 assertions passed, 0 failed**
+  - `SC-01`: Sync server `/health` check
+  - `SC-02`: Device A pushes entry + 2 attachments + uploads image & video blobs
+  - `SC-03`: Invalid Bearer token rejected with HTTP `401`
+  - `SC-04`: Device B pulls entry + downloads both media blobs (verified byte-for-byte with `cmp`) + FTS5 search hit
+  - `SC-05`: Bidirectional edit & new entry from Device B synced back to Device A with FTS5 re-indexing
+  - `SC-06`: Soft-delete tombstone propagated from Device A to Device B (`list` hides it, `list --all` shows `[DELETED]`)
+  - `SC-07`: `sync status` accurately reports configured URL and auth state
+- **Total:** **55 / 55 passed, 0 failed**
 - **Build Artifacts Verified:** `build/goosediary` (1.6 MB, linked cleanly with embedded SQLite3 FTS5 + Goose runtime)
-
-```text
-Running goosediary test suite...
-  [PASS] TC-01 help prints usage
-  [PASS] TC-02 add creates entry #1
-  [PASS] TC-03 add via stdin creates entry #2
-  ...
-  [PASS] TC-16 attach missing file reports error
-
-Results: 38 passed, 0 failed
-```
 
 ---
 

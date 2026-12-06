@@ -216,6 +216,22 @@ Displays total entries, deleted tombstones, tag count, attachment counts (images
 
 ---
 
+### `sync` — Cloud & Private Cloud Sync (Phase 2)
+```bash
+# Save remote sync server URL & bearer token
+goosediary sync config --url http://your-server:8080 --token "your-secret-token"
+
+# Check sync status and pending local changes
+goosediary sync status
+
+# Run bidirectional sync (uploads missing photos/videos, pushes metadata, pulls remote changes & downloads missing media)
+goosediary sync
+goosediary sync --full   # Force full resync from epoch 0
+```
+Environment variable overrides: `GOOSEDIARY_SYNC_URL` and `GOOSEDIARY_SYNC_TOKEN`. See [server/README.md](../server/README.md) to deploy your own PostgreSQL private cloud (Docker Compose) or connect Google Cloud Storage.
+
+---
+
 ## 5. Scripting with `--json`
 
 Combine `--json` with tools like `jq` for custom workflows:

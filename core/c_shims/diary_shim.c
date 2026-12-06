@@ -285,6 +285,10 @@ static const char *SCHEMA_SQL =
     "  body,"
     "  tags_text,"
     "  tokenize='unicode61'"
+    ");"
+    "CREATE TABLE IF NOT EXISTS sync_state ("
+    "  key   TEXT PRIMARY KEY,"
+    "  value TEXT NOT NULL"
     ");";
 
 int gd_c_db_open(const char *path, int64_t len) {
@@ -1119,4 +1123,609 @@ int gd_c_edit_in_editor(const char *initial, int64_t initial_len, gd_append_fn a
     fclose(f);
     unlink(tmpl);
     return 1;
+}
+
+/* ============================================================================
+ * Phase 2: Cloud & Private Cloud Sync (SQLite sync state + HTTP via curl)
+ * ============================================================================ */
+
+static int sync_state_set(const char *key, const char *val) {
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(g_db,
+        "INSERT INTO sync_state(key, value) VALUES(?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
+        -1, &st, NULL) != SQLITE_OK) {
+        set_sql_err("sync_state_set");
+        return 0;
+    }
+    sqlite3_bind_text(st, 1, key, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 2, val ? val : "", -1, SQLITE_TRANSIENT);
+    int rc = sqlite3_step(st);
+    sqlite3_finalize(st);
+    return rc == SQLITE_DONE ? 1 : 0;
+}
+
+static int sync_state_get(const char *key, char *buf, size_t buf_sz) {
+    buf[0] = '\0';
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(g_db, "SELECT value FROM sync_state WHERE key = ?;", -1, &st, NULL) != SQLITE_OK) {
+        return 0;
+    }
+    sqlite3_bind_text(st, 1, key, -1, SQLITE_TRANSIENT);
+    int found = 0;
+    if (sqlite3_step(st) == SQLITE_ROW) {
+        const char *v = (const char *)sqlite3_column_text(st, 0);
+        if (v) snprintf(buf, buf_sz, "%s", v);
+        found = 1;
+    }
+    sqlite3_finalize(st);
+    return found;
+}
+
+int gd_c_sync_set_config(const char *url, int64_t url_len, const char *token, int64_t token_len, int set_token) {
+    if (!g_db) { set_err("database not open"); return 0; }
+    if (url_len > 0) {
+        /* strip trailing '/' */
+        while (url_len > 0 && url[url_len - 1] == '/') url_len--;
+        char *u = dup_slice(url, url_len);
+        if (!u) return 0;
+        int ok = sync_state_set("remote_url", u);
+        free(u);
+        if (!ok) return 0;
+    }
+    if (set_token) {
+        char *t = dup_slice(token, token_len);
+        if (!t) return 0;
+        int ok = sync_state_set("auth_token", t);
+        free(t);
+        if (!ok) return 0;
+    }
+    return 1;
+}
+
+int gd_c_sync_set_last_sync(int64_t epoch) {
+    if (!g_db) { set_err("database not open"); return 0; }
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%lld", (long long)epoch);
+    return sync_state_set("last_sync_at", buf);
+}
+
+int gd_c_sync_get_config_json(gd_append_fn append, void *ctx) {
+    if (!g_db) { set_err("database not open"); return 0; }
+    char url[512] = {0};
+    char tok[512] = {0};
+    char last_s[32] = {0};
+    sync_state_get("remote_url", url, sizeof(url));
+    sync_state_get("auth_token", tok, sizeof(tok));
+    sync_state_get("last_sync_at", last_s, sizeof(last_s));
+    int64_t last_sync = last_s[0] ? atoll(last_s) : 0;
+
+    int64_t pend_e = 0, pend_a = 0;
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(g_db, "SELECT COUNT(*) FROM entries WHERE updated_at >= ?;", -1, &st, NULL) == SQLITE_OK) {
+        sqlite3_bind_int64(st, 1, last_sync);
+        if (sqlite3_step(st) == SQLITE_ROW) pend_e = sqlite3_column_int64(st, 0);
+        sqlite3_finalize(st);
+    }
+    if (sqlite3_prepare_v2(g_db, "SELECT COUNT(*) FROM attachments WHERE COALESCE(deleted_at, created_at) >= ?;", -1, &st, NULL) == SQLITE_OK) {
+        sqlite3_bind_int64(st, 1, last_sync);
+        if (sqlite3_step(st) == SQLITE_ROW) pend_a = sqlite3_column_int64(st, 0);
+        sqlite3_finalize(st);
+    }
+
+    json_put_raw(append, ctx, "{\"remote_url\":");
+    json_put_str(append, ctx, url);
+    json_put_raw(append, ctx, ",\"auth_token\":");
+    json_put_str(append, ctx, tok);
+    json_put_raw(append, ctx, ",\"has_token\":");
+    json_put_raw(append, ctx, tok[0] ? "true" : "false");
+    json_put_raw(append, ctx, ",\"last_sync_at\":");
+    json_put_i64(append, ctx, last_sync);
+    json_put_raw(append, ctx, ",\"pending_entries\":");
+    json_put_i64(append, ctx, pend_e);
+    json_put_raw(append, ctx, ",\"pending_attachments\":");
+    json_put_i64(append, ctx, pend_a);
+    json_put_raw(append, ctx, "}");
+    return 1;
+}
+
+int gd_c_sync_export_json(int64_t since, gd_append_fn append, void *ctx) {
+    if (!g_db) { set_err("database not open"); return 0; }
+    json_put_raw(append, ctx, "{\"entries\":[");
+
+    sqlite3_stmt *st = NULL;
+    const char *esql =
+        "SELECT id, uuid, title, body, mood, created_at, updated_at, deleted_at "
+        "FROM entries WHERE updated_at >= ? ORDER BY updated_at ASC;";
+    if (sqlite3_prepare_v2(g_db, esql, -1, &st, NULL) != SQLITE_OK) {
+        set_sql_err("sync_export entries");
+        return 0;
+    }
+    sqlite3_bind_int64(st, 1, since);
+    int first = 1;
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        if (!first) json_put_raw(append, ctx, ",");
+        first = 0;
+        int64_t id = sqlite3_column_int64(st, 0);
+        json_put_raw(append, ctx, "{\"uuid\":");
+        json_put_str(append, ctx, (const char *)sqlite3_column_text(st, 1));
+        json_put_raw(append, ctx, ",\"title\":");
+        json_put_str(append, ctx, (const char *)sqlite3_column_text(st, 2));
+        json_put_raw(append, ctx, ",\"body\":");
+        json_put_str(append, ctx, (const char *)sqlite3_column_text(st, 3));
+        json_put_raw(append, ctx, ",\"mood\":");
+        json_put_str(append, ctx, (const char *)sqlite3_column_text(st, 4));
+        json_put_raw(append, ctx, ",\"tags\":");
+        emit_tags_array(id, append, ctx);
+        json_put_raw(append, ctx, ",\"created_at\":");
+        json_put_i64(append, ctx, sqlite3_column_int64(st, 5));
+        json_put_raw(append, ctx, ",\"updated_at\":");
+        json_put_i64(append, ctx, sqlite3_column_int64(st, 6));
+        json_put_raw(append, ctx, ",\"deleted_at\":");
+        if (sqlite3_column_type(st, 7) == SQLITE_NULL) {
+            json_put_raw(append, ctx, "null");
+        } else {
+            json_put_i64(append, ctx, sqlite3_column_int64(st, 7));
+        }
+        json_put_raw(append, ctx, "}");
+    }
+    sqlite3_finalize(st);
+
+    json_put_raw(append, ctx, "],\"attachments\":[");
+    const char *asql =
+        "SELECT a.uuid, e.uuid, a.kind, a.mime_type, a.original_name, a.sha256, "
+        "       a.storage_rel, a.size_bytes, a.cloud_key, a.created_at, a.deleted_at "
+        "FROM attachments a JOIN entries e ON e.id = a.entry_id "
+        "WHERE COALESCE(a.deleted_at, a.created_at) >= ? ORDER BY a.id ASC;";
+    if (sqlite3_prepare_v2(g_db, asql, -1, &st, NULL) != SQLITE_OK) {
+        set_sql_err("sync_export attachments");
+        return 0;
+    }
+    sqlite3_bind_int64(st, 1, since);
+    first = 1;
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        if (!first) json_put_raw(append, ctx, ",");
+        first = 0;
+        int64_t created = sqlite3_column_int64(st, 9);
+        int is_del = sqlite3_column_type(st, 10) != SQLITE_NULL;
+        int64_t del_at = is_del ? sqlite3_column_int64(st, 10) : 0;
+        int64_t upd_at = is_del ? del_at : created;
+
+        json_put_raw(append, ctx, "{\"uuid\":");
+        json_put_str(append, ctx, (const char *)sqlite3_column_text(st, 0));
+        json_put_raw(append, ctx, ",\"entry_uuid\":");
+        json_put_str(append, ctx, (const char *)sqlite3_column_text(st, 1));
+        json_put_raw(append, ctx, ",\"kind\":");
+        json_put_str(append, ctx, (const char *)sqlite3_column_text(st, 2));
+        json_put_raw(append, ctx, ",\"mime_type\":");
+        json_put_str(append, ctx, (const char *)sqlite3_column_text(st, 3));
+        json_put_raw(append, ctx, ",\"original_name\":");
+        json_put_str(append, ctx, (const char *)sqlite3_column_text(st, 4));
+        json_put_raw(append, ctx, ",\"sha256\":");
+        json_put_str(append, ctx, (const char *)sqlite3_column_text(st, 5));
+        json_put_raw(append, ctx, ",\"storage_rel\":");
+        json_put_str(append, ctx, (const char *)sqlite3_column_text(st, 6));
+        json_put_raw(append, ctx, ",\"size_bytes\":");
+        json_put_i64(append, ctx, sqlite3_column_int64(st, 7));
+        json_put_raw(append, ctx, ",\"cloud_key\":");
+        json_put_str(append, ctx, (const char *)sqlite3_column_text(st, 8));
+        json_put_raw(append, ctx, ",\"created_at\":");
+        json_put_i64(append, ctx, created);
+        json_put_raw(append, ctx, ",\"updated_at\":");
+        json_put_i64(append, ctx, upd_at);
+        json_put_raw(append, ctx, ",\"deleted_at\":");
+        if (is_del) json_put_i64(append, ctx, del_at);
+        else json_put_raw(append, ctx, "null");
+        json_put_raw(append, ctx, "}");
+    }
+    sqlite3_finalize(st);
+
+    json_put_raw(append, ctx, "]}");
+    return 1;
+}
+
+int gd_c_sync_upsert_entry(
+    const char *uuid, int64_t uuid_len,
+    const char *title, int64_t title_len,
+    const char *body, int64_t body_len,
+    const char *mood, int64_t mood_len,
+    const char *tags_csv, int64_t tags_len,
+    int64_t created_at, int64_t updated_at,
+    int64_t deleted_at, int is_deleted
+) {
+    if (!g_db) { set_err("database not open"); return 0; }
+
+    /* Check if entry exists and compare updated_at (last-write-wins) */
+    sqlite3_stmt *chk = NULL;
+    int exists = 0;
+    int64_t existing_id = -1;
+    int64_t existing_upd = -1;
+    if (sqlite3_prepare_v2(g_db, "SELECT id, updated_at FROM entries WHERE uuid = ?;", -1, &chk, NULL) == SQLITE_OK) {
+        sqlite3_bind_text(chk, 1, uuid, (int)uuid_len, SQLITE_TRANSIENT);
+        if (sqlite3_step(chk) == SQLITE_ROW) {
+            exists = 1;
+            existing_id = sqlite3_column_int64(chk, 0);
+            existing_upd = sqlite3_column_int64(chk, 1);
+        }
+        sqlite3_finalize(chk);
+    }
+    if (exists && existing_upd > updated_at) {
+        return 1; /* Local is newer */
+    }
+
+    int64_t entry_id = existing_id;
+    sqlite3_stmt *st = NULL;
+    if (!exists) {
+        const char *sql =
+            "INSERT INTO entries(uuid, title, body, mood, created_at, updated_at, deleted_at) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?);";
+        if (sqlite3_prepare_v2(g_db, sql, -1, &st, NULL) != SQLITE_OK) {
+            set_sql_err("sync_upsert_entry insert");
+            return 0;
+        }
+        sqlite3_bind_text(st, 1, uuid, (int)uuid_len, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 2, title ? title : "", (int)title_len, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 3, body ? body : "", (int)body_len, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 4, mood ? mood : "", (int)mood_len, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(st, 5, created_at);
+        sqlite3_bind_int64(st, 6, updated_at);
+        if (is_deleted) sqlite3_bind_int64(st, 7, deleted_at);
+        else sqlite3_bind_null(st, 7);
+        int rc = sqlite3_step(st);
+        sqlite3_finalize(st);
+        if (rc != SQLITE_DONE) { set_sql_err("sync_upsert_entry insert step"); return 0; }
+        entry_id = sqlite3_last_insert_rowid(g_db);
+    } else {
+        const char *sql =
+            "UPDATE entries SET title = ?, body = ?, mood = ?, updated_at = ?, deleted_at = ? "
+            "WHERE id = ?;";
+        if (sqlite3_prepare_v2(g_db, sql, -1, &st, NULL) != SQLITE_OK) {
+            set_sql_err("sync_upsert_entry update");
+            return 0;
+        }
+        sqlite3_bind_text(st, 1, title ? title : "", (int)title_len, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 2, body ? body : "", (int)body_len, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 3, mood ? mood : "", (int)mood_len, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(st, 4, updated_at);
+        if (is_deleted) sqlite3_bind_int64(st, 5, deleted_at);
+        else sqlite3_bind_null(st, 5);
+        sqlite3_bind_int64(st, 6, entry_id);
+        int rc = sqlite3_step(st);
+        sqlite3_finalize(st);
+        if (rc != SQLITE_DONE) { set_sql_err("sync_upsert_entry update step"); return 0; }
+    }
+
+    char *tcsv = dup_slice(tags_csv, tags_len);
+    if (tcsv) {
+        set_entry_tags(entry_id, tcsv);
+        free(tcsv);
+    }
+    refresh_fts(entry_id);
+    return 1;
+}
+
+int gd_c_sync_upsert_attachment(
+    const char *uuid, int64_t uuid_len,
+    const char *entry_uuid, int64_t entry_uuid_len,
+    const char *kind, int64_t kind_len,
+    const char *mime, int64_t mime_len,
+    const char *orig_name, int64_t orig_len,
+    const char *sha256, int64_t sha_len,
+    const char *storage_rel, int64_t rel_len,
+    int64_t size_bytes,
+    const char *cloud_key, int64_t ckey_len,
+    int64_t created_at,
+    int64_t deleted_at, int is_deleted
+) {
+    if (!g_db) { set_err("database not open"); return 0; }
+
+    /* Resolve local entry_id from entry_uuid */
+    int64_t entry_id = -1;
+    sqlite3_stmt *est = NULL;
+    if (sqlite3_prepare_v2(g_db, "SELECT id FROM entries WHERE uuid = ?;", -1, &est, NULL) == SQLITE_OK) {
+        sqlite3_bind_text(est, 1, entry_uuid, (int)entry_uuid_len, SQLITE_TRANSIENT);
+        if (sqlite3_step(est) == SQLITE_ROW) entry_id = sqlite3_column_int64(est, 0);
+        sqlite3_finalize(est);
+    }
+    if (entry_id < 0) return 0;
+
+    sqlite3_stmt *chk = NULL;
+    int exists = 0;
+    if (sqlite3_prepare_v2(g_db, "SELECT 1 FROM attachments WHERE uuid = ?;", -1, &chk, NULL) == SQLITE_OK) {
+        sqlite3_bind_text(chk, 1, uuid, (int)uuid_len, SQLITE_TRANSIENT);
+        if (sqlite3_step(chk) == SQLITE_ROW) exists = 1;
+        sqlite3_finalize(chk);
+    }
+
+    sqlite3_stmt *st = NULL;
+    if (!exists) {
+        const char *sql =
+            "INSERT INTO attachments(uuid, entry_id, kind, mime_type, original_name, sha256, "
+            "storage_rel, size_bytes, cloud_key, created_at, deleted_at) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
+        if (sqlite3_prepare_v2(g_db, sql, -1, &st, NULL) != SQLITE_OK) {
+            set_sql_err("sync_upsert_attachment insert");
+            return 0;
+        }
+        sqlite3_bind_text(st, 1, uuid, (int)uuid_len, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(st, 2, entry_id);
+        sqlite3_bind_text(st, 3, kind, (int)kind_len, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 4, mime, (int)mime_len, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 5, orig_name, (int)orig_len, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 6, sha256, (int)sha_len, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 7, storage_rel, (int)rel_len, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(st, 8, size_bytes);
+        sqlite3_bind_text(st, 9, cloud_key ? cloud_key : "", (int)ckey_len, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(st, 10, created_at);
+        if (is_deleted) sqlite3_bind_int64(st, 11, deleted_at);
+        else sqlite3_bind_null(st, 11);
+    } else {
+        const char *sql =
+            "UPDATE attachments SET cloud_key = ?, deleted_at = ? WHERE uuid = ?;";
+        if (sqlite3_prepare_v2(g_db, sql, -1, &st, NULL) != SQLITE_OK) {
+            set_sql_err("sync_upsert_attachment update");
+            return 0;
+        }
+        sqlite3_bind_text(st, 1, cloud_key ? cloud_key : "", (int)ckey_len, SQLITE_TRANSIENT);
+        if (is_deleted) sqlite3_bind_int64(st, 2, deleted_at);
+        else sqlite3_bind_null(st, 2);
+        sqlite3_bind_text(st, 3, uuid, (int)uuid_len, SQLITE_TRANSIENT);
+    }
+    int rc = sqlite3_step(st);
+    sqlite3_finalize(st);
+    return rc == SQLITE_DONE ? 1 : 0;
+}
+
+/* ---- HTTP Transport via curl (fork + execvp, safe against shell injection) ---- */
+
+static int64_t run_curl(char *const argv[], const char *resp_file, gd_append_fn append, void *ctx) {
+    int pipefd[2];
+    if (pipe(pipefd) != 0) {
+        set_err("pipe failed");
+        return -1;
+    }
+    pid_t pid = fork();
+    if (pid == 0) {
+        close(pipefd[0]);
+        dup2(pipefd[1], STDOUT_FILENO);
+        close(pipefd[1]);
+        execvp("curl", argv);
+        _exit(127);
+    }
+    close(pipefd[1]);
+    if (pid < 0) {
+        close(pipefd[0]);
+        set_err("fork failed");
+        return -1;
+    }
+
+    char code_buf[32] = {0};
+    ssize_t n = read(pipefd[0], code_buf, sizeof(code_buf) - 1);
+    close(pipefd[0]);
+    int status = 0;
+    waitpid(pid, &status, 0);
+
+    if (n <= 0) {
+        set_err("curl returned no status (is sync server reachable?)");
+        return -1;
+    }
+    int64_t http_code = atoll(code_buf);
+
+    if (resp_file && append) {
+        FILE *f = fopen(resp_file, "rb");
+        if (f) {
+            char buf[8192];
+            size_t r;
+            while ((r = fread(buf, 1, sizeof(buf), f)) > 0) {
+                append(ctx, buf, (int64_t)r);
+            }
+            fclose(f);
+        }
+    }
+    return http_code;
+}
+
+int64_t gd_c_http_get(const char *url, int64_t url_len, const char *tok, int64_t tok_len, gd_append_fn append, void *ctx) {
+    char *u = dup_slice(url, url_len);
+    char *t = dup_slice(tok, tok_len);
+    char resp_tmpl[] = "/tmp/gd_http_XXXXXX";
+    int fd = mkstemp(resp_tmpl);
+    if (fd < 0 || !u || !t) {
+        if (fd >= 0) { close(fd); unlink(resp_tmpl); }
+        free(u); free(t);
+        return -1;
+    }
+    close(fd);
+
+    char auth_hdr[600];
+    snprintf(auth_hdr, sizeof(auth_hdr), "Authorization: Bearer %.500s", t);
+
+    char *argv[16];
+    int k = 0;
+    argv[k++] = "curl";
+    argv[k++] = "-sS";
+    argv[k++] = "-o";
+    argv[k++] = resp_tmpl;
+    argv[k++] = "-w";
+    argv[k++] = "%{http_code}";
+    if (t[0]) {
+        argv[k++] = "-H";
+        argv[k++] = auth_hdr;
+    }
+    argv[k++] = u;
+    argv[k++] = NULL;
+
+    int64_t code = run_curl(argv, resp_tmpl, append, ctx);
+    unlink(resp_tmpl);
+    free(u); free(t);
+    return code;
+}
+
+int64_t gd_c_http_post_json(
+    const char *url, int64_t url_len,
+    const char *tok, int64_t tok_len,
+    const char *body, int64_t body_len,
+    gd_append_fn append, void *ctx
+) {
+    char *u = dup_slice(url, url_len);
+    char *t = dup_slice(tok, tok_len);
+    char req_tmpl[] = "/tmp/gd_req_XXXXXX";
+    char resp_tmpl[] = "/tmp/gd_resp_XXXXXX";
+    int rfd = mkstemp(req_tmpl);
+    int ofd = mkstemp(resp_tmpl);
+    if (rfd < 0 || ofd < 0 || !u || !t) {
+        if (rfd >= 0) { close(rfd); unlink(req_tmpl); }
+        if (ofd >= 0) { close(ofd); unlink(resp_tmpl); }
+        free(u); free(t);
+        return -1;
+    }
+    if (body && body_len > 0) {
+        ssize_t w = write(rfd, body, (size_t)body_len);
+        (void)w;
+    }
+    close(rfd);
+    close(ofd);
+
+    char data_arg[64];
+    snprintf(data_arg, sizeof(data_arg), "@%s", req_tmpl);
+    char auth_hdr[600];
+    snprintf(auth_hdr, sizeof(auth_hdr), "Authorization: Bearer %.500s", t);
+
+    char *argv[20];
+    int k = 0;
+    argv[k++] = "curl";
+    argv[k++] = "-sS";
+    argv[k++] = "-X";
+    argv[k++] = "POST";
+    argv[k++] = "-H";
+    argv[k++] = "Content-Type: application/json";
+    if (t[0]) {
+        argv[k++] = "-H";
+        argv[k++] = auth_hdr;
+    }
+    argv[k++] = "--data-binary";
+    argv[k++] = data_arg;
+    argv[k++] = "-o";
+    argv[k++] = resp_tmpl;
+    argv[k++] = "-w";
+    argv[k++] = "%{http_code}";
+    argv[k++] = u;
+    argv[k++] = NULL;
+
+    int64_t code = run_curl(argv, resp_tmpl, append, ctx);
+    unlink(req_tmpl);
+    unlink(resp_tmpl);
+    free(u); free(t);
+    return code;
+}
+
+int64_t gd_c_http_head(const char *url, int64_t url_len, const char *tok, int64_t tok_len) {
+    char *u = dup_slice(url, url_len);
+    char *t = dup_slice(tok, tok_len);
+    if (!u || !t) { free(u); free(t); return -1; }
+
+    char auth_hdr[600];
+    snprintf(auth_hdr, sizeof(auth_hdr), "Authorization: Bearer %.500s", t);
+
+    char *argv[16];
+    int k = 0;
+    argv[k++] = "curl";
+    argv[k++] = "-sS";
+    argv[k++] = "-I";
+    argv[k++] = "-o";
+    argv[k++] = "/dev/null";
+    argv[k++] = "-w";
+    argv[k++] = "%{http_code}";
+    if (t[0]) {
+        argv[k++] = "-H";
+        argv[k++] = auth_hdr;
+    }
+    argv[k++] = u;
+    argv[k++] = NULL;
+
+    int64_t code = run_curl(argv, NULL, NULL, NULL);
+    free(u); free(t);
+    return code;
+}
+
+int64_t gd_c_http_upload_file(
+    const char *url, int64_t url_len,
+    const char *tok, int64_t tok_len,
+    const char *file_path, int64_t file_len,
+    gd_append_fn append, void *ctx
+) {
+    char *u = dup_slice(url, url_len);
+    char *t = dup_slice(tok, tok_len);
+    char *fp = dup_slice(file_path, file_len);
+    char resp_tmpl[] = "/tmp/gd_up_XXXXXX";
+    int ofd = mkstemp(resp_tmpl);
+    if (ofd < 0 || !u || !t || !fp) {
+        if (ofd >= 0) { close(ofd); unlink(resp_tmpl); }
+        free(u); free(t); free(fp);
+        return -1;
+    }
+    close(ofd);
+
+    char data_arg[1040];
+    snprintf(data_arg, sizeof(data_arg), "@%.1000s", fp);
+    char auth_hdr[600];
+    snprintf(auth_hdr, sizeof(auth_hdr), "Authorization: Bearer %.500s", t);
+
+    char *argv[20];
+    int k = 0;
+    argv[k++] = "curl";
+    argv[k++] = "-sS";
+    argv[k++] = "-X";
+    argv[k++] = "PUT";
+    if (t[0]) {
+        argv[k++] = "-H";
+        argv[k++] = auth_hdr;
+    }
+    argv[k++] = "--data-binary";
+    argv[k++] = data_arg;
+    argv[k++] = "-o";
+    argv[k++] = resp_tmpl;
+    argv[k++] = "-w";
+    argv[k++] = "%{http_code}";
+    argv[k++] = u;
+    argv[k++] = NULL;
+
+    int64_t code = run_curl(argv, resp_tmpl, append, ctx);
+    unlink(resp_tmpl);
+    free(u); free(t); free(fp);
+    return code;
+}
+
+int64_t gd_c_http_download_file(
+    const char *url, int64_t url_len,
+    const char *tok, int64_t tok_len,
+    const char *dst_path, int64_t dst_len
+) {
+    char *u = dup_slice(url, url_len);
+    char *t = dup_slice(tok, tok_len);
+    char *dp = dup_slice(dst_path, dst_len);
+    if (!u || !t || !dp) { free(u); free(t); free(dp); return -1; }
+
+    char auth_hdr[600];
+    snprintf(auth_hdr, sizeof(auth_hdr), "Authorization: Bearer %.500s", t);
+
+    char *argv[16];
+    int k = 0;
+    argv[k++] = "curl";
+    argv[k++] = "-sS";
+    if (t[0]) {
+        argv[k++] = "-H";
+        argv[k++] = auth_hdr;
+    }
+    argv[k++] = "-o";
+    argv[k++] = dp;
+    argv[k++] = "-w";
+    argv[k++] = "%{http_code}";
+    argv[k++] = u;
+    argv[k++] = NULL;
+
+    int64_t code = run_curl(argv, NULL, NULL, NULL);
+    if (code != 200) unlink(dp);
+    free(u); free(t); free(dp);
+    return code;
 }

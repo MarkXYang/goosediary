@@ -1,0 +1,41 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: goosediary
+      POSTGRES_USER: goosediary
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme-strong-password}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U goosediary -d goosediary"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  sync-server:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${SYNC_PORT:-8080}:8080"
+    environment:
+      DATABASE_URL: postgresql://goosediary:${POSTGRES_PASSWORD:-changeme-strong-password}@postgres:5432/goosediary
+      GOOSEDIARY_TOKEN: ${GOOSEDIARY_TOKEN:-change-this-sync-token}
+      MEDIA_BACKEND: ${MEDIA_BACKEND:-local}
+      MEDIA_DIR: /data/media
+      # Optional: for Google Cloud Storage (S3 interop) or MinIO, set MEDIA_BACKEND=s3 and:
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+      S3_REGION: ${S3_REGION:-auto}
+    volumes:
+      - media_data:/data/media
+
+volumes:
+  pg_data:
+  media_data:
