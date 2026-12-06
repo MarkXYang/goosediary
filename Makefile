@@ -15,6 +15,7 @@ RT_SRC     := $(BUILD_DIR)/goose_runtime.c
 RT_OBJ     := $(BUILD_DIR)/goose_runtime.o
 APP_C      := $(BUILD_DIR)/goosediary.c
 GUI_C      := $(BUILD_DIR)/goosediary_gui.c
+GUI_H      := $(BUILD_DIR)/goosediary_gui.h
 GUI_HOST_O := $(BUILD_DIR)/gtk_host.o
 
 GOOSE_SRCS := main.goose core/diary.goose cli/app.goose
@@ -50,10 +51,10 @@ $(TARGET): $(APP_C) $(RT_OBJ) $(SHIM_OBJ) $(SQLITE_OBJ)
 
 gui: $(GUI_TARGET)
 
-$(GUI_C): $(GUI_SRCS) core/c_shims/diary_shim.h | $(BUILD_DIR)
-	$(GOOSE) --include $(CURDIR)/core/c_shims/diary_shim.h --include $(CURDIR)/desktop-gui/gtk_glue.h -o $@ gui_main.goose
+$(GUI_C) $(GUI_H): $(GUI_SRCS) core/c_shims/diary_shim.h | $(BUILD_DIR)
+	$(GOOSE) --include $(CURDIR)/core/c_shims/diary_shim.h --include $(CURDIR)/desktop-gui/gtk_glue.h --header $(GUI_H) -o $(GUI_C) gui_main.goose
 
-$(GUI_HOST_O): desktop-gui/gtk_host.c desktop-gui/gtk_glue.h | $(BUILD_DIR)
+$(GUI_HOST_O): desktop-gui/gtk_host.c $(GUI_H) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 $(GUI_TARGET): $(GUI_C) $(GUI_HOST_O) $(RT_OBJ) $(SHIM_OBJ) $(SQLITE_OBJ)

@@ -4,8 +4,6 @@
  */
 
 #define GD_GTK_HOST_IMPLEMENTATION
-#include "gtk_glue.h"
-
 #include <gtk/gtk.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -13,6 +11,34 @@
 #include <string.h>
 
 typedef void (*gd_append_fn)(void *ctx, const char *data, int64_t len);
+
+/* Generated Goose host header (goose_init, goose_exit, gui_init, gui_do_sync, gui_close) */
+#include "../build/goosediary_gui.h"
+
+/* Bridge state between C host and Goose exports */
+static char g_init_dir[1024] = {0};
+static char g_resolved_dir[1024] = {0};
+static char g_sync_msg[1024] = {0};
+
+void gd_gui_c_get_init_dir(gd_append_fn append, void *ctx) {
+    if (g_init_dir[0] != '\0') {
+        append(ctx, g_init_dir, (int64_t)strlen(g_init_dir));
+    }
+}
+
+void gd_gui_c_set_resolved_dir(const char *dir, int64_t len) {
+    if (len < 0) len = 0;
+    if (len >= (int64_t)sizeof(g_resolved_dir)) len = (int64_t)sizeof(g_resolved_dir) - 1;
+    if (len > 0 && dir) memcpy(g_resolved_dir, dir, (size_t)len);
+    g_resolved_dir[len] = '\0';
+}
+
+void gd_gui_c_set_sync_msg(const char *msg, int64_t len) {
+    if (len < 0) len = 0;
+    if (len >= (int64_t)sizeof(g_sync_msg)) len = (int64_t)sizeof(g_sync_msg) - 1;
+    if (len > 0 && msg) memcpy(g_sync_msg, msg, (size_t)len);
+    g_sync_msg[len] = '\0';
+}
 
 /* Shared C shim symbols from core/c_shims/diary_shim.c */
 extern void    gd_c_last_error(gd_append_fn append, void *ctx);
@@ -181,7 +207,6 @@ static char *format_size_human(int64_t bytes) {
 typedef struct {
     char *data_dir;
     char *media_dir;
-    gd_gui_sync_fn sync_fn;
 
     GtkWidget *window;
     GtkWidget *search_entry;
@@ -563,11 +588,10 @@ static void on_attach_clicked(GtkButton *btn, gpointer user_data) {
 
 static void on_sync_clicked(GtkButton *btn, gpointer user_data) {
     (void)btn; (void)user_data;
-    if (!g_app.sync_fn) return;
     set_status("Syncing...");
-    char msg[1024] = {0};
-    int ok = g_app.sync_fn(0, msg, (int)sizeof(msg));
-    set_status(msg[0] ? msg : (ok ? "Sync complete." : "Sync failed."));
+    g_sync_msg[0] = '\0';
+    int ok = (int)gui_do_sync(0);
+    set_status(g_sync_msg[0] ? g_sync_msg : (ok ? "Sync complete." : "Sync failed."));
     if (ok) {
         refresh_timeline(g_app.current_id);
     }
@@ -804,11 +828,24 @@ static void on_activate(GtkApplication *app, gpointer user_data) {
     gtk_window_present(GTK_WINDOW(g_app.window));
 }
 
-int gd_gtk_host_run(const char *data_dir, int64_t data_dir_len, gd_gui_sync_fn sync_fn) {
+int main(int argc, char **argv) {
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--dir") == 0 && i + 1 < argc) {
+            snprintf(g_init_dir, sizeof(g_init_dir), "%s", argv[i + 1]);
+            i++;
+        }
+    }
+
+    goose_init(argc, argv);
+    if (!gui_init()) {
+        fprintf(stderr, "error: %s\n", g_sync_msg[0] ? g_sync_msg : "failed to initialize diary database");
+        goose_exit();
+        return 1;
+    }
+
     memset(&g_app, 0, sizeof(g_app));
-    g_app.data_dir = g_strndup(data_dir, (gsize)data_dir_len);
+    g_app.data_dir = g_strdup(g_resolved_dir);
     g_app.media_dir = g_strdup_printf("%s/media", g_app.data_dir);
-    g_app.sync_fn = sync_fn;
 
     GtkApplication *app = gtk_application_new("io.github.markxyang.goosediary", G_APPLICATION_DEFAULT_FLAGS);
     g_signal_connect(app, "activate", G_CALLBACK(on_activate), NULL);
@@ -817,5 +854,7 @@ int gd_gtk_host_run(const char *data_dir, int64_t data_dir_len, gd_gui_sync_fn s
 
     g_free(g_app.data_dir);
     g_free(g_app.media_dir);
+    gui_close();
+    goose_exit();
     return status;
 }
