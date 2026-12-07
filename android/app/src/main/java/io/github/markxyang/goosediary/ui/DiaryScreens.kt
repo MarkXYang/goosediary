@@ -301,11 +301,31 @@ private fun EntryEditorScreen(
     var body by remember(entry.id) { mutableStateOf(entry.body) }
 
     var previewAttachment by remember { mutableStateOf<DiaryAttachment?>(null) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     val mediaPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) onAttachUri(uri)
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete entry?") },
+            text = { Text("This will delete \"${title.ifBlank { "(untitled)" }}\" across synced devices.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteConfirm = false
+                    onDelete()
+                }) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
+            }
+        )
     }
 
     if (previewAttachment != null) {
@@ -330,7 +350,7 @@ private fun EntryEditorScreen(
                     TextButton(onClick = { onSave(title, body, mood, tagsCsv) }) {
                         Text("Save", fontWeight = FontWeight.Bold)
                     }
-                    IconButton(onClick = onDelete) {
+                    IconButton(onClick = { showDeleteConfirm = true }) {
                         Icon(Icons.Default.Delete, contentDescription = "Delete")
                     }
                 }
