@@ -25,6 +25,15 @@ class DiaryViewModel(app: Application) : AndroidViewModel(app) {
     private val _themeMode = MutableStateFlow(ThemeMode.fromKey(prefs.getString("theme_mode", "system")))
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
 
+    private val _pinEnabled = MutableStateFlow(prefs.getString("pin_hash", "").orEmpty().isNotEmpty())
+    val pinEnabled: StateFlow<Boolean> = _pinEnabled.asStateFlow()
+
+    private val _biometricEnabled = MutableStateFlow(prefs.getBoolean("bio_enabled", false))
+    val biometricEnabled: StateFlow<Boolean> = _biometricEnabled.asStateFlow()
+
+    private val _isLocked = MutableStateFlow(prefs.getString("pin_hash", "").orEmpty().isNotEmpty())
+    val isLocked: StateFlow<Boolean> = _isLocked.asStateFlow()
+
     private val _entries = MutableStateFlow<List<DiaryEntry>>(emptyList())
     val entries: StateFlow<List<DiaryEntry>> = _entries.asStateFlow()
 
@@ -50,6 +59,45 @@ class DiaryViewModel(app: Application) : AndroidViewModel(app) {
     fun setThemeMode(mode: ThemeMode) {
         prefs.edit().putString("theme_mode", mode.key).apply()
         _themeMode.value = mode
+    }
+
+    fun setPin(pin: String) {
+        if (pin.isEmpty()) {
+            prefs.edit().remove("pin_hash").putBoolean("bio_enabled", false).apply()
+            _pinEnabled.value = false
+            _biometricEnabled.value = false
+            _isLocked.value = false
+            _statusMessage.value = "App lock disabled."
+        } else {
+            val hash = io.github.markxyang.goosediary.data.E2eeCrypto.hashPin(pin)
+            prefs.edit().putString("pin_hash", hash).apply()
+            _pinEnabled.value = true
+            _statusMessage.value = "PIN lock enabled."
+        }
+    }
+
+    fun setBiometricEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("bio_enabled", enabled).apply()
+        _biometricEnabled.value = enabled
+    }
+
+    fun verifyPin(pin: String): Boolean {
+        val stored = prefs.getString("pin_hash", "").orEmpty()
+        if (stored.isEmpty()) {
+            _isLocked.value = false
+            return true
+        }
+        val ok = io.github.markxyang.goosediary.data.E2eeCrypto.hashPin(pin) == stored
+        if (ok) _isLocked.value = false
+        return ok
+    }
+
+    fun unlockWithBiometric() {
+        _isLocked.value = false
+    }
+
+    fun lockIfEnabled() {
+        if (_pinEnabled.value) _isLocked.value = true
     }
 
     fun clearStatus() {
@@ -135,11 +183,11 @@ class DiaryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun saveSyncConfig(url: String, token: String) {
+    fun saveSyncConfig(url: String, token: String, encKey: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            db.saveSyncConfig(url, token)
+            db.saveSyncConfig(url, token, encKey)
             _syncConfig.value = db.getSyncConfig()
-            _statusMessage.value = "Saved sync settings."
+            _statusMessage.value = if (encKey.isNotEmpty()) "Saved sync settings (E2EE enabled)." else "Saved sync settings."
         }
     }
 

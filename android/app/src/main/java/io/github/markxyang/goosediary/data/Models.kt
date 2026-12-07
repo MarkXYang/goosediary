@@ -33,6 +33,7 @@ data class DiaryEntry(
 data class SyncConfig(
     val remoteUrl: String,
     val authToken: String,
+    val encKey: String,
     val lastSyncAt: Long
 )
 

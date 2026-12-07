@@ -11,6 +11,8 @@ SQLITE_SRC := third_party/sqlite/sqlite3.c
 SQLITE_OBJ := $(BUILD_DIR)/sqlite3.o
 SHIM_SRC   := core/c_shims/diary_shim.c
 SHIM_OBJ   := $(BUILD_DIR)/diary_shim.o
+CRYPTO_SRC := core/c_shims/diary_crypto.c
+CRYPTO_OBJ := $(BUILD_DIR)/diary_crypto.o
 RT_SRC     := $(BUILD_DIR)/goose_runtime.c
 RT_OBJ     := $(BUILD_DIR)/goose_runtime.o
 APP_C      := $(BUILD_DIR)/goosediary.c
@@ -34,7 +36,10 @@ $(BUILD_DIR):
 $(SQLITE_OBJ): $(SQLITE_SRC) | $(BUILD_DIR)
 	$(CC) $(SQLITE_FLAGS) -c $< -o $@
 
-$(SHIM_OBJ): $(SHIM_SRC) core/c_shims/diary_shim.h | $(BUILD_DIR)
+$(SHIM_OBJ): $(SHIM_SRC) core/c_shims/diary_shim.h core/c_shims/diary_crypto.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(CRYPTO_OBJ): $(CRYPTO_SRC) core/c_shims/diary_crypto.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(RT_SRC): $(GOOSE) | $(BUILD_DIR)
@@ -46,8 +51,8 @@ $(RT_OBJ): $(RT_SRC) | $(BUILD_DIR)
 $(APP_C): $(GOOSE_SRCS) core/c_shims/diary_shim.h | $(BUILD_DIR)
 	$(GOOSE) --include $(CURDIR)/core/c_shims/diary_shim.h -o $@ main.goose
 
-$(TARGET): $(APP_C) $(RT_OBJ) $(SHIM_OBJ) $(SQLITE_OBJ)
-	$(CC) -O2 $(APP_C) $(RT_OBJ) $(SHIM_OBJ) $(SQLITE_OBJ) -o $@ -lm -pthread -ldl
+$(TARGET): $(APP_C) $(RT_OBJ) $(SHIM_OBJ) $(CRYPTO_OBJ) $(SQLITE_OBJ)
+	$(CC) -O2 $(APP_C) $(RT_OBJ) $(SHIM_OBJ) $(CRYPTO_OBJ) $(SQLITE_OBJ) -o $@ -lm -pthread -ldl
 
 gui: $(GUI_TARGET)
 
@@ -57,8 +62,8 @@ $(GUI_C) $(GUI_H): $(GUI_SRCS) core/c_shims/diary_shim.h | $(BUILD_DIR)
 $(GUI_HOST_O): desktop-gui/gtk_host.c $(GUI_H) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
-$(GUI_TARGET): $(GUI_C) $(GUI_HOST_O) $(RT_OBJ) $(SHIM_OBJ) $(SQLITE_OBJ)
-	$(CC) -O2 $(GUI_C) $(GUI_HOST_O) $(RT_OBJ) $(SHIM_OBJ) $(SQLITE_OBJ) -o $@ $(GTK_LIBS) -lm -pthread -ldl
+$(GUI_TARGET): $(GUI_C) $(GUI_HOST_O) $(RT_OBJ) $(SHIM_OBJ) $(CRYPTO_OBJ) $(SQLITE_OBJ)
+	$(CC) -O2 $(GUI_C) $(GUI_HOST_O) $(RT_OBJ) $(SHIM_OBJ) $(CRYPTO_OBJ) $(SQLITE_OBJ) -o $@ $(GTK_LIBS) -lm -pthread -ldl
 
 clean:
 	rm -rf $(BUILD_DIR)
@@ -66,3 +71,4 @@ clean:
 test: $(TARGET)
 	@bash tests/run_tests.sh
 	@bash tests/test_sync.sh
+	@bash tests/test_e2ee.sh

@@ -99,7 +99,7 @@ fn print_help() {
     print("  export <id>             Export an entry as Markdown to stdout");
     print("  stats                   Show diary database and media statistics");
     print("  sync [subcmd]           Sync entries & media with cloud / private cloud");
-    print("      sync config --url <url> [--token <secret>]");
+    print("      sync config --url <url> [--token <secret>] [--key <e2ee-passphrase>]");
     print("      sync status");
     print("      sync [now] [--url <url>] [--token <secret>] [--full]");
     print("  help                    Show this help message");
@@ -709,7 +709,9 @@ fn cmd_sync(cmd_args: u8[:][:], data_dir: const u8[:], as_json: bool) {
     if cmd_args.len >= 1 && cmd_args[0] == "config" {
         var url: u8[>..] = [];
         var token: u8[>..] = [];
+        var enc_key: u8[>..] = [];
         var set_token = false;
+        var set_key = false;
         var i = 1;
         while i < cmd_args.len {
             let a = cmd_args[i];
@@ -722,15 +724,24 @@ fn cmd_sync(cmd_args: u8[:][:], data_dir: const u8[:], as_json: bool) {
                 token.append(cmd_args[i + 1]);
                 set_token = true;
                 i += 2;
+            } else if a == "--key" && i + 1 < cmd_args.len {
+                enc_key.clear();
+                enc_key.append(cmd_args[i + 1]);
+                set_key = true;
+                i += 2;
             } else {
                 i += 1;
             }
         }
-        if url.len == 0 && !set_token {
-            print_err("usage: goosediary sync config --url <http://host:8080> [--token <secret>]");
+        if url.len == 0 && !set_token && !set_key {
+            print_err("usage: goosediary sync config --url <http://host:8080> [--token <secret>] [--key <passphrase>]");
             return;
         }
-        if !diary::sync_set_config(url, token, set_token) {
+        if (url.len > 0 || set_token) && !diary::sync_set_config(url, token, set_token) {
+            print_err(diary::last_error());
+            return;
+        }
+        if set_key && !diary::sync_set_enc_key(enc_key) {
             print_err(diary::last_error());
             return;
         }
@@ -757,6 +768,7 @@ fn cmd_sync(cmd_args: u8[:][:], data_dir: const u8[:], as_json: bool) {
         print("Sync Status:");
         print("  Remote URL:          ", if url.len > 0 { url } else { "(not configured)" });
         print("  Auth token:          ", if j_bool(root, "has_token") { "(configured)" } else { "(none)" });
+        print("  E2E Encryption:      ", if j_bool(root, "e2ee_enabled") { "(enabled - AES-256-CTR + HMAC)" } else { "(disabled)" });
         let last_str: u8[>..] = if last > 0 { diary::format_time(last) } else { "never" };
         print("  Last sync:           ", last_str);
         print("  Pending entries:     ", j_i64(root, "pending_entries"));

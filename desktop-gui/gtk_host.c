@@ -60,6 +60,7 @@ extern int     gd_c_media_delete(int64_t att_id, int hard);
 extern void    gd_c_format_time(int64_t epoch_sec, gd_append_fn append, void *ctx);
 extern int     gd_c_open_with_os(const char *path, int64_t len);
 extern int     gd_c_sync_set_config(const char *url, int64_t url_len, const char *tok, int64_t tok_len, int set_tok);
+extern int     gd_c_sync_set_enc_key(const char *key, int64_t key_len);
 extern int     gd_c_sync_get_config_json(gd_append_fn append, void *ctx);
 
 /* ---- Simple dynamic string collector for gd_append_fn ---- */
@@ -603,6 +604,7 @@ typedef struct {
     GtkWidget *dialog;
     GtkWidget *url_entry;
     GtkWidget *tok_entry;
+    GtkWidget *key_entry;
 } SyncSettingsCtx;
 
 static void on_sync_settings_save(GtkButton *btn, gpointer user_data) {
@@ -610,8 +612,10 @@ static void on_sync_settings_save(GtkButton *btn, gpointer user_data) {
     SyncSettingsCtx *ctx = (SyncSettingsCtx *)user_data;
     const char *url = gtk_editable_get_text(GTK_EDITABLE(ctx->url_entry));
     const char *tok = gtk_editable_get_text(GTK_EDITABLE(ctx->tok_entry));
+    const char *key = gtk_editable_get_text(GTK_EDITABLE(ctx->key_entry));
     gd_c_sync_set_config(url, (int64_t)strlen(url), tok, (int64_t)strlen(tok), 1);
-    set_status("Saved sync settings.");
+    gd_c_sync_set_enc_key(key, (int64_t)strlen(key));
+    set_status(key[0] ? "Saved sync settings (E2EE enabled)." : "Saved sync settings.");
     gtk_window_destroy(GTK_WINDOW(ctx->dialog));
     g_free(ctx);
 }
@@ -622,13 +626,14 @@ static void on_sync_settings_clicked(GtkButton *btn, gpointer user_data) {
     gd_c_sync_get_config_json(gstring_append_cb, cfg);
     char *cur_url = json_get_str(cfg->str, "remote_url");
     char *cur_tok = json_get_str(cfg->str, "auth_token");
+    char *cur_key = json_get_str(cfg->str, "enc_key");
     g_string_free(cfg, TRUE);
 
     GtkWidget *dlg = gtk_window_new();
-    gtk_window_set_title(GTK_WINDOW(dlg), "Sync Settings");
+    gtk_window_set_title(GTK_WINDOW(dlg), "Sync & E2EE Settings");
     gtk_window_set_transient_for(GTK_WINDOW(dlg), GTK_WINDOW(g_app.window));
     gtk_window_set_modal(GTK_WINDOW(dlg), TRUE);
-    gtk_window_set_default_size(GTK_WINDOW(dlg), 420, 180);
+    gtk_window_set_default_size(GTK_WINDOW(dlg), 440, 260);
 
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     gtk_widget_set_margin_top(box, 16);
@@ -647,6 +652,12 @@ static void on_sync_settings_clicked(GtkButton *btn, gpointer user_data) {
     gtk_password_entry_set_show_peek_icon(GTK_PASSWORD_ENTRY(tok_e), TRUE);
     gtk_editable_set_text(GTK_EDITABLE(tok_e), cur_tok);
 
+    GtkWidget *key_lbl = gtk_label_new("E2EE Passphrase (optional — encrypts entries & media before upload):");
+    gtk_label_set_xalign(GTK_LABEL(key_lbl), 0.0f);
+    GtkWidget *key_e = gtk_password_entry_new();
+    gtk_password_entry_set_show_peek_icon(GTK_PASSWORD_ENTRY(key_e), TRUE);
+    gtk_editable_set_text(GTK_EDITABLE(key_e), cur_key);
+
     GtkWidget *save_b = gtk_button_new_with_label("Save Settings");
     gtk_widget_add_css_class(save_b, "suggested-action");
     gtk_widget_set_halign(save_b, GTK_ALIGN_END);
@@ -655,16 +666,19 @@ static void on_sync_settings_clicked(GtkButton *btn, gpointer user_data) {
     ctx->dialog = dlg;
     ctx->url_entry = url_e;
     ctx->tok_entry = tok_e;
+    ctx->key_entry = key_e;
     g_signal_connect(save_b, "clicked", G_CALLBACK(on_sync_settings_save), ctx);
 
     gtk_box_append(GTK_BOX(box), url_lbl);
     gtk_box_append(GTK_BOX(box), url_e);
     gtk_box_append(GTK_BOX(box), tok_lbl);
     gtk_box_append(GTK_BOX(box), tok_e);
+    gtk_box_append(GTK_BOX(box), key_lbl);
+    gtk_box_append(GTK_BOX(box), key_e);
     gtk_box_append(GTK_BOX(box), save_b);
     gtk_window_set_child(GTK_WINDOW(dlg), box);
 
-    g_free(cur_url); g_free(cur_tok);
+    g_free(cur_url); g_free(cur_tok); g_free(cur_key);
     gtk_window_present(GTK_WINDOW(dlg));
 }
 

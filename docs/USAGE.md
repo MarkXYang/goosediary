@@ -224,19 +224,19 @@ Displays total entries, deleted tombstones, tag count, attachment counts (images
 
 ---
 
-### `sync` — Cloud & Private Cloud Sync (Phase 2)
+### `sync` — Cloud, Private Cloud & E2E Encrypted Sync (Phases 2 & 5)
 ```bash
-# Save remote sync server URL & bearer token
-goosediary sync config --url http://your-server:8080 --token "your-secret-token"
+# Save remote sync server URL, bearer token, and optional E2EE passphrase
+goosediary sync config --url http://your-server:8080 --token "your-secret-token" --key "your-e2ee-passphrase"
 
-# Check sync status and pending local changes
+# Check sync & encryption status
 goosediary sync status
 
-# Run bidirectional sync (uploads missing photos/videos, pushes metadata, pulls remote changes & downloads missing media)
+# Run bidirectional sync (encrypts & uploads missing photos/videos, pushes encrypted metadata, pulls & decrypts)
 goosediary sync
 goosediary sync --full   # Force full resync from epoch 0
 ```
-Environment variable overrides: `GOOSEDIARY_SYNC_URL` and `GOOSEDIARY_SYNC_TOKEN`. See [server/README.md](../server/README.md) to deploy your own PostgreSQL private cloud (Docker Compose) or connect Google Cloud Storage.
+Environment variable overrides: `GOOSEDIARY_SYNC_URL`, `GOOSEDIARY_SYNC_TOKEN`, and `GOOSEDIARY_SYNC_KEY`. When an E2EE passphrase is set, entries and media blobs are encrypted locally with `PBKDF2-HMAC-SHA256` + `AES-256-CTR` + `HMAC-SHA256` (`GDE1` format) before leaving the device, so the sync server and cloud bucket never see plaintext data. See [server/README.md](../server/README.md) to deploy your own PostgreSQL private cloud or connect Google Cloud Storage.
 
 ---
 

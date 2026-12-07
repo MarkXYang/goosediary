@@ -20,13 +20,15 @@ class SyncClient(private val db: DiaryDatabase) {
             return SyncResult(false, "Configure Sync Server URL in Settings first.")
         }
         val token = cfg.authToken
+        val encKey = cfg.encKey
+        val useE2ee = encKey.isNotEmpty()
         val since = if (fullSync) 0L else cfg.lastSyncAt
 
         return try {
             val localEntries = db.exportEntriesSince(since)
             val localAtts = db.exportAttachmentsSince(since)
 
-            // 1. Upload any missing local media blobs
+            // 1. Upload any missing local media blobs (encrypted if E2EE enabled)
             var uploadedMedia = 0
             for (att in localAtts) {
                 if (att.deletedAt != null || att.sha256.length != 64) continue
@@ -36,7 +38,12 @@ class SyncClient(private val db: DiaryDatabase) {
                 val headCode = httpHead("$baseUrl/api/v1/media/${att.sha256}", token)
                 if (headCode == 404) {
                     val ext = att.storageRel.substringAfterLast('.', "bin")
-                    val putCode = httpPutFile("$baseUrl/api/v1/media/${att.sha256}?ext=$ext", token, file)
+                    val putCode = if (useE2ee) {
+                        val encBytes = E2eeCrypto.encryptBytes(file.readBytes(), encKey)
+                        httpPutBytes("$baseUrl/api/v1/media/${att.sha256}?ext=$ext", token, encBytes)
+                    } else {
+                        httpPutFile("$baseUrl/api/v1/media/${att.sha256}?ext=$ext", token, file)
+                    }
                     if (putCode != 200) {
                         return SyncResult(false, "Media upload failed (HTTP $putCode)")
                     }
@@ -46,16 +53,29 @@ class SyncClient(private val db: DiaryDatabase) {
                 }
             }
 
-            // 2. Push metadata JSON
+            // 2. Push metadata JSON (encrypt entry fields into GDE1:<base64> if E2EE enabled)
             val payload = JSONObject().apply {
                 put("entries", JSONArray().apply {
                     for (e in localEntries) {
                         put(JSONObject().apply {
                             put("uuid", e.uuid)
-                            put("title", e.title)
-                            put("body", e.body)
-                            put("mood", e.mood)
-                            put("tags", JSONArray(e.tags))
+                            if (useE2ee) {
+                                val inner = JSONObject().apply {
+                                    put("title", e.title)
+                                    put("body", e.body)
+                                    put("mood", e.mood)
+                                    put("tags", JSONArray(e.tags))
+                                }.toString()
+                                put("title", E2eeCrypto.encryptText(inner, encKey))
+                                put("body", "")
+                                put("mood", "")
+                                put("tags", JSONArray())
+                            } else {
+                                put("title", e.title)
+                                put("body", e.body)
+                                put("mood", e.mood)
+                                put("tags", JSONArray(e.tags))
+                            }
                             put("created_at", e.createdAt)
                             put("updated_at", e.updatedAt)
                             put("deleted_at", e.deletedAt ?: JSONObject.NULL)
@@ -101,14 +121,32 @@ class SyncClient(private val db: DiaryDatabase) {
             val entriesArr = pullJson.optJSONArray("entries") ?: JSONArray()
             for (i in 0 until entriesArr.length()) {
                 val o = entriesArr.getJSONObject(i)
-                val tagsArr = o.optJSONArray("tags") ?: JSONArray()
-                val tags = (0 until tagsArr.length()).map { tagsArr.getString(it) }
+                val rawTitle = o.optString("title", "")
                 val delAt = if (o.isNull("deleted_at")) null else o.optLong("deleted_at")
-                db.upsertEntryFromSync(
+                val entry = if (rawTitle.startsWith("GDE1:")) {
+                    val plainJson = E2eeCrypto.decryptText(rawTitle, encKey)
+                        ?: return SyncResult(false, "Decryption failed (check your E2EE passphrase).")
+                    val inner = JSONObject(plainJson)
+                    val tArr = inner.optJSONArray("tags") ?: JSONArray()
+                    val tags = (0 until tArr.length()).map { tArr.getString(it) }
                     DiaryEntry(
                         id = 0,
                         uuid = o.getString("uuid"),
-                        title = o.optString("title", ""),
+                        title = inner.optString("title", ""),
+                        body = inner.optString("body", ""),
+                        mood = inner.optString("mood", ""),
+                        tags = tags,
+                        createdAt = o.optLong("created_at", 0L),
+                        updatedAt = o.optLong("updated_at", 0L),
+                        deletedAt = delAt
+                    )
+                } else {
+                    val tagsArr = o.optJSONArray("tags") ?: JSONArray()
+                    val tags = (0 until tagsArr.length()).map { tagsArr.getString(it) }
+                    DiaryEntry(
+                        id = 0,
+                        uuid = o.getString("uuid"),
+                        title = rawTitle,
                         body = o.optString("body", ""),
                         mood = o.optString("mood", ""),
                         tags = tags,
@@ -116,7 +154,8 @@ class SyncClient(private val db: DiaryDatabase) {
                         updatedAt = o.optLong("updated_at", 0L),
                         deletedAt = delAt
                     )
-                )
+                }
+                db.upsertEntryFromSync(entry)
             }
 
             var downloadedMedia = 0
@@ -146,7 +185,17 @@ class SyncClient(private val db: DiaryDatabase) {
                     if (!dst.exists()) {
                         dst.parentFile?.mkdirs()
                         val dcode = httpDownloadFile("$baseUrl/api/v1/media/${att.sha256}", token, dst)
-                        if (dcode == 200) downloadedMedia++
+                        if (dcode == 200) {
+                            if (E2eeCrypto.isEncryptedFile(dst)) {
+                                val plain = if (useE2ee) E2eeCrypto.decryptBytes(dst.readBytes(), encKey) else null
+                                if (plain == null) {
+                                    dst.delete()
+                                    return SyncResult(false, "Media decryption failed (wrong E2EE passphrase).")
+                                }
+                                dst.writeBytes(plain)
+                            }
+                            downloadedMedia++
+                        }
                     }
                 }
             }
@@ -208,6 +257,19 @@ class SyncClient(private val db: DiaryDatabase) {
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
             code to body
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun httpPutBytes(urlStr: String, token: String, bytes: ByteArray): Int {
+        val conn = openConn(urlStr, "PUT", token)
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "application/octet-stream")
+        conn.setFixedLengthStreamingMode(bytes.size)
+        return try {
+            conn.outputStream.use { it.write(bytes) }
+            conn.responseCode
         } finally {
             conn.disconnect()
         }

@@ -9,6 +9,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "../../third_party/sqlite/sqlite3.h"
+#include "diary_crypto.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -1190,13 +1191,34 @@ int gd_c_sync_set_last_sync(int64_t epoch) {
     return sync_state_set("last_sync_at", buf);
 }
 
+int gd_c_sync_set_enc_key(const char *key, int64_t key_len) {
+    if (!g_db) { set_err("database not open"); return 0; }
+    char *k = dup_slice(key, key_len);
+    if (!k) return 0;
+    int ok = sync_state_set("enc_key", k);
+    free(k);
+    return ok;
+}
+
+int gd_c_e2ee_decrypt_text(const char *enc, int64_t enc_len, const char *pass, int64_t pass_len, gd_append_fn append, void *ctx) {
+    if (!pass || pass_len <= 0) { set_err("entry is encrypted but no E2EE passphrase is set"); return 0; }
+    size_t out_len = 0;
+    char *plain = gd_e2ee_decrypt_text(enc, (size_t)enc_len, pass, (size_t)pass_len, &out_len);
+    if (!plain) { set_err("decryption failed (wrong E2EE passphrase or corrupted data)"); return 0; }
+    append(ctx, plain, (int64_t)out_len);
+    free(plain);
+    return 1;
+}
+
 int gd_c_sync_get_config_json(gd_append_fn append, void *ctx) {
     if (!g_db) { set_err("database not open"); return 0; }
     char url[512] = {0};
     char tok[512] = {0};
+    char ekey[512] = {0};
     char last_s[32] = {0};
     sync_state_get("remote_url", url, sizeof(url));
     sync_state_get("auth_token", tok, sizeof(tok));
+    sync_state_get("enc_key", ekey, sizeof(ekey));
     sync_state_get("last_sync_at", last_s, sizeof(last_s));
     int64_t last_sync = last_s[0] ? atoll(last_s) : 0;
 
@@ -1219,6 +1241,10 @@ int gd_c_sync_get_config_json(gd_append_fn append, void *ctx) {
     json_put_str(append, ctx, tok);
     json_put_raw(append, ctx, ",\"has_token\":");
     json_put_raw(append, ctx, tok[0] ? "true" : "false");
+    json_put_raw(append, ctx, ",\"enc_key\":");
+    json_put_str(append, ctx, ekey);
+    json_put_raw(append, ctx, ",\"e2ee_enabled\":");
+    json_put_raw(append, ctx, ekey[0] ? "true" : "false");
     json_put_raw(append, ctx, ",\"last_sync_at\":");
     json_put_i64(append, ctx, last_sync);
     json_put_raw(append, ctx, ",\"pending_entries\":");
@@ -1229,8 +1255,32 @@ int gd_c_sync_get_config_json(gd_append_fn append, void *ctx) {
     return 1;
 }
 
-int gd_c_sync_export_json(int64_t since, gd_append_fn append, void *ctx) {
+typedef struct {
+    char *data;
+    size_t len;
+    size_t cap;
+} mem_buf_t;
+
+static void mem_buf_append(void *ctx, const char *data, int64_t len) {
+    if (len <= 0) return;
+    mem_buf_t *b = (mem_buf_t *)ctx;
+    size_t need = b->len + (size_t)len + 1;
+    if (need > b->cap) {
+        size_t ncap = b->cap ? b->cap * 2 : 256;
+        while (ncap < need) ncap *= 2;
+        char *nb = (char *)realloc(b->data, ncap);
+        if (!nb) return;
+        b->data = nb;
+        b->cap = ncap;
+    }
+    memcpy(b->data + b->len, data, (size_t)len);
+    b->len += (size_t)len;
+    b->data[b->len] = '\0';
+}
+
+int gd_c_sync_export_json(int64_t since, const char *enc_key, int64_t enc_key_len, gd_append_fn append, void *ctx) {
     if (!g_db) { set_err("database not open"); return 0; }
+    int use_e2ee = (enc_key && enc_key_len > 0);
     json_put_raw(append, ctx, "{\"entries\":[");
 
     sqlite3_stmt *st = NULL;
@@ -1247,16 +1297,39 @@ int gd_c_sync_export_json(int64_t since, gd_append_fn append, void *ctx) {
         if (!first) json_put_raw(append, ctx, ",");
         first = 0;
         int64_t id = sqlite3_column_int64(st, 0);
+        const char *title = (const char *)sqlite3_column_text(st, 2);
+        const char *body  = (const char *)sqlite3_column_text(st, 3);
+        const char *mood  = (const char *)sqlite3_column_text(st, 4);
+
         json_put_raw(append, ctx, "{\"uuid\":");
         json_put_str(append, ctx, (const char *)sqlite3_column_text(st, 1));
-        json_put_raw(append, ctx, ",\"title\":");
-        json_put_str(append, ctx, (const char *)sqlite3_column_text(st, 2));
-        json_put_raw(append, ctx, ",\"body\":");
-        json_put_str(append, ctx, (const char *)sqlite3_column_text(st, 3));
-        json_put_raw(append, ctx, ",\"mood\":");
-        json_put_str(append, ctx, (const char *)sqlite3_column_text(st, 4));
-        json_put_raw(append, ctx, ",\"tags\":");
-        emit_tags_array(id, append, ctx);
+        if (use_e2ee) {
+            mem_buf_t mb = {0};
+            json_put_raw(mem_buf_append, &mb, "{\"title\":");
+            json_put_str(mem_buf_append, &mb, title);
+            json_put_raw(mem_buf_append, &mb, ",\"body\":");
+            json_put_str(mem_buf_append, &mb, body);
+            json_put_raw(mem_buf_append, &mb, ",\"mood\":");
+            json_put_str(mem_buf_append, &mb, mood);
+            json_put_raw(mem_buf_append, &mb, ",\"tags\":");
+            emit_tags_array(id, mem_buf_append, &mb);
+            json_put_raw(mem_buf_append, &mb, "}");
+            char *ct = gd_e2ee_encrypt_text(mb.data ? mb.data : "{}", mb.len, enc_key, (size_t)enc_key_len);
+            free(mb.data);
+            json_put_raw(append, ctx, ",\"title\":");
+            json_put_str(append, ctx, ct ? ct : "");
+            free(ct);
+            json_put_raw(append, ctx, ",\"body\":\"\",\"mood\":\"\",\"tags\":[]");
+        } else {
+            json_put_raw(append, ctx, ",\"title\":");
+            json_put_str(append, ctx, title);
+            json_put_raw(append, ctx, ",\"body\":");
+            json_put_str(append, ctx, body);
+            json_put_raw(append, ctx, ",\"mood\":");
+            json_put_str(append, ctx, mood);
+            json_put_raw(append, ctx, ",\"tags\":");
+            emit_tags_array(id, append, ctx);
+        }
         json_put_raw(append, ctx, ",\"created_at\":");
         json_put_i64(append, ctx, sqlite3_column_int64(st, 5));
         json_put_raw(append, ctx, ",\"updated_at\":");
@@ -1652,6 +1725,7 @@ int64_t gd_c_http_upload_file(
     const char *url, int64_t url_len,
     const char *tok, int64_t tok_len,
     const char *file_path, int64_t file_len,
+    const char *enc_key, int64_t enc_key_len,
     gd_append_fn append, void *ctx
 ) {
     char *u = dup_slice(url, url_len);
@@ -1666,8 +1740,26 @@ int64_t gd_c_http_upload_file(
     }
     close(ofd);
 
+    char enc_tmpl[] = "/tmp/gd_enc_XXXXXX";
+    int used_enc_tmp = 0;
+    const char *upload_path = fp;
+    if (enc_key && enc_key_len > 0) {
+        int efd = mkstemp(enc_tmpl);
+        if (efd < 0) {
+            unlink(resp_tmpl); free(u); free(t); free(fp); return -1;
+        }
+        close(efd);
+        if (!gd_e2ee_encrypt_file(fp, enc_tmpl, enc_key, (size_t)enc_key_len)) {
+            unlink(enc_tmpl); unlink(resp_tmpl); free(u); free(t); free(fp);
+            set_err("failed to encrypt media file");
+            return -1;
+        }
+        upload_path = enc_tmpl;
+        used_enc_tmp = 1;
+    }
+
     char data_arg[1040];
-    snprintf(data_arg, sizeof(data_arg), "@%.1000s", fp);
+    snprintf(data_arg, sizeof(data_arg), "@%.1000s", upload_path);
     char auth_hdr[600];
     snprintf(auth_hdr, sizeof(auth_hdr), "Authorization: Bearer %.500s", t);
 
@@ -1691,6 +1783,7 @@ int64_t gd_c_http_upload_file(
     argv[k++] = NULL;
 
     int64_t code = run_curl(argv, resp_tmpl, append, ctx);
+    if (used_enc_tmp) unlink(enc_tmpl);
     unlink(resp_tmpl);
     free(u); free(t); free(fp);
     return code;
@@ -1699,7 +1792,8 @@ int64_t gd_c_http_upload_file(
 int64_t gd_c_http_download_file(
     const char *url, int64_t url_len,
     const char *tok, int64_t tok_len,
-    const char *dst_path, int64_t dst_len
+    const char *dst_path, int64_t dst_len,
+    const char *enc_key, int64_t enc_key_len
 ) {
     char *u = dup_slice(url, url_len);
     char *t = dup_slice(tok, tok_len);
@@ -1725,7 +1819,13 @@ int64_t gd_c_http_download_file(
     argv[k++] = NULL;
 
     int64_t code = run_curl(argv, NULL, NULL, NULL);
-    if (code != 200) unlink(dp);
+    if (code != 200) {
+        unlink(dp);
+    } else if (!gd_e2ee_decrypt_file_if_encrypted(dp, enc_key, enc_key ? (size_t)enc_key_len : 0)) {
+        unlink(dp);
+        set_err("media decryption failed (wrong E2EE passphrase)");
+        code = -2;
+    }
     free(u); free(t); free(dp);
     return code;
 }

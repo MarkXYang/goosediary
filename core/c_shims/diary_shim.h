@@ -38,11 +38,13 @@ extern void    gd_c_format_time(int64_t epoch_sec, gd_append_fn append, void *ct
 extern int     gd_c_open_with_os(const char *path, int64_t len);
 extern int     gd_c_edit_in_editor(const char *init, int64_t init_len, gd_append_fn append, void *ctx);
 
-/* Phase 2: Sync & HTTP */
+/* Phase 2 & 5: Sync, E2EE & HTTP */
 extern int     gd_c_sync_set_config(const char *url, int64_t url_len, const char *tok, int64_t tok_len, int set_tok);
+extern int     gd_c_sync_set_enc_key(const char *key, int64_t key_len);
+extern int     gd_c_e2ee_decrypt_text(const char *enc, int64_t enc_len, const char *pass, int64_t pass_len, gd_append_fn append, void *ctx);
 extern int     gd_c_sync_set_last_sync(int64_t epoch);
 extern int     gd_c_sync_get_config_json(gd_append_fn append, void *ctx);
-extern int     gd_c_sync_export_json(int64_t since, gd_append_fn append, void *ctx);
+extern int     gd_c_sync_export_json(int64_t since, const char *ek, int64_t ekl, gd_append_fn append, void *ctx);
 extern int     gd_c_sync_upsert_entry(const char *u, int64_t ul, const char *t, int64_t tl,
                                       const char *b, int64_t bl, const char *m, int64_t ml,
                                       const char *tags, int64_t tagsl, int64_t ca, int64_t ua,
@@ -57,9 +59,10 @@ extern int64_t gd_c_http_post_json(const char *u, int64_t ul, const char *t, int
                                    const char *b, int64_t bl, gd_append_fn append, void *ctx);
 extern int64_t gd_c_http_head(const char *u, int64_t ul, const char *t, int64_t tl);
 extern int64_t gd_c_http_upload_file(const char *u, int64_t ul, const char *t, int64_t tl,
-                                     const char *fp, int64_t fpl, gd_append_fn append, void *ctx);
+                                     const char *fp, int64_t fpl, const char *ek, int64_t ekl,
+                                     gd_append_fn append, void *ctx);
 extern int64_t gd_c_http_download_file(const char *u, int64_t ul, const char *t, int64_t tl,
-                                       const char *dp, int64_t dpl);
+                                       const char *dp, int64_t dpl, const char *ek, int64_t ekl);
 
 /* Callback adapter into Goose's u8[>..] builder */
 static void gd_gs_append_cb(void *ctx, const char *data, int64_t len) {
@@ -163,6 +166,15 @@ static uint8_t gd_sync_set_config(sl_u8 url, sl_u8 token, uint8_t set_token) {
                                 (const char *)token.data, token.len, set_token ? 1 : 0) ? 1 : 0;
 }
 
+static uint8_t gd_sync_set_enc_key(sl_u8 key) {
+    return gd_c_sync_set_enc_key((const char *)key.data, key.len) ? 1 : 0;
+}
+
+static uint8_t gd_e2ee_decrypt_str(sl_u8 enc, sl_u8 pass, gs_rref out) {
+    return gd_c_e2ee_decrypt_text((const char *)enc.data, enc.len,
+                                  (const char *)pass.data, pass.len, gd_gs_append_cb, &out) ? 1 : 0;
+}
+
 static uint8_t gd_sync_set_last_sync(int64_t epoch) {
     return gd_c_sync_set_last_sync(epoch) ? 1 : 0;
 }
@@ -171,8 +183,8 @@ static uint8_t gd_sync_get_config_json(gs_rref out) {
     return gd_c_sync_get_config_json(gd_gs_append_cb, &out) ? 1 : 0;
 }
 
-static uint8_t gd_sync_export_json(int64_t since, gs_rref out) {
-    return gd_c_sync_export_json(since, gd_gs_append_cb, &out) ? 1 : 0;
+static uint8_t gd_sync_export_json(int64_t since, sl_u8 enc_key, gs_rref out) {
+    return gd_c_sync_export_json(since, (const char *)enc_key.data, enc_key.len, gd_gs_append_cb, &out) ? 1 : 0;
 }
 
 static uint8_t gd_sync_upsert_entry(
@@ -221,14 +233,16 @@ static int64_t gd_http_head(sl_u8 url, sl_u8 token) {
     return gd_c_http_head((const char *)url.data, url.len, (const char *)token.data, token.len);
 }
 
-static int64_t gd_http_upload_file(sl_u8 url, sl_u8 token, sl_u8 file_path, gs_rref out) {
+static int64_t gd_http_upload_file(sl_u8 url, sl_u8 token, sl_u8 file_path, sl_u8 enc_key, gs_rref out) {
     return gd_c_http_upload_file((const char *)url.data, url.len, (const char *)token.data, token.len,
-                                 (const char *)file_path.data, file_path.len, gd_gs_append_cb, &out);
+                                 (const char *)file_path.data, file_path.len,
+                                 (const char *)enc_key.data, enc_key.len, gd_gs_append_cb, &out);
 }
 
-static int64_t gd_http_download_file(sl_u8 url, sl_u8 token, sl_u8 dst_path) {
+static int64_t gd_http_download_file(sl_u8 url, sl_u8 token, sl_u8 dst_path, sl_u8 enc_key) {
     return gd_c_http_download_file((const char *)url.data, url.len, (const char *)token.data, token.len,
-                                   (const char *)dst_path.data, dst_path.len);
+                                   (const char *)dst_path.data, dst_path.len,
+                                   (const char *)enc_key.data, enc_key.len);
 }
 
 #endif /* GOOSEDIARY_SHIM_H */

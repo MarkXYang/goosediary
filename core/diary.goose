@@ -171,11 +171,13 @@ fn format_bytes(bytes: i64) -> u8[>..] {
     return out;
 }
 
-// ---- Phase 2: Sync & HTTP bindings ----
+// ---- Phase 2 & 5: Sync, E2EE & HTTP bindings ----
 extern fn gd_sync_set_config(url: const u8[:], token: const u8[:], set_token: bool) -> bool;
+extern fn gd_sync_set_enc_key(key: const u8[:]) -> bool;
+extern fn gd_e2ee_decrypt_str(enc: const u8[:], pass: const u8[:], out: u8[>..]&) -> bool;
 extern fn gd_sync_set_last_sync(epoch: i64) -> bool;
 extern fn gd_sync_get_config_json(out: u8[>..]&) -> bool;
-extern fn gd_sync_export_json(since: i64, out: u8[>..]&) -> bool;
+extern fn gd_sync_export_json(since: i64, enc_key: const u8[:], out: u8[>..]&) -> bool;
 extern fn gd_sync_upsert_entry(
     uuid: const u8[:], title: const u8[:], body: const u8[:], mood: const u8[:],
     tags_csv: const u8[:], created_at: i64, updated_at: i64, deleted_at: i64, is_deleted: bool
@@ -188,11 +190,15 @@ extern fn gd_sync_upsert_attachment(
 extern fn gd_http_get(url: const u8[:], token: const u8[:], out: u8[>..]&) -> i64;
 extern fn gd_http_post_json(url: const u8[:], token: const u8[:], body: const u8[:], out: u8[>..]&) -> i64;
 extern fn gd_http_head(url: const u8[:], token: const u8[:]) -> i64;
-extern fn gd_http_upload_file(url: const u8[:], token: const u8[:], file_path: const u8[:], out: u8[>..]&) -> i64;
-extern fn gd_http_download_file(url: const u8[:], token: const u8[:], dst_path: const u8[:]) -> i64;
+extern fn gd_http_upload_file(url: const u8[:], token: const u8[:], file_path: const u8[:], enc_key: const u8[:], out: u8[>..]&) -> i64;
+extern fn gd_http_download_file(url: const u8[:], token: const u8[:], dst_path: const u8[:], enc_key: const u8[:]) -> i64;
 
 fn sync_set_config(url: const u8[:], token: const u8[:], set_token: bool) -> bool {
     return gd_sync_set_config(url, token, set_token);
+}
+
+fn sync_set_enc_key(key: const u8[:]) -> bool {
+    return gd_sync_set_enc_key(key);
 }
 
 fn sync_config_json(out: u8[>..]&) -> bool {
@@ -270,11 +276,18 @@ fn sync_now(
         token.append(j_get_str(cfg, "auth_token"));
     }
 
+    var enc_key: u8[>..] = [];
+    if env("GOOSEDIARY_SYNC_KEY", enc_key) && enc_key.len > 0 {
+    } else {
+        enc_key.clear();
+        enc_key.append(j_get_str(cfg, "enc_key"));
+    }
+
     let last_sync = if full_sync { 0 } else { j_get_i64(cfg, "last_sync_at") };
 
-    // 1. Export local changes since last_sync
+    // 1. Export local changes since last_sync (encrypted if enc_key is set)
     var export_raw: u8[>..] = [];
-    if !gd_sync_export_json(last_sync, export_raw) {
+    if !gd_sync_export_json(last_sync, enc_key, export_raw) {
         out_err.append("failed to export local changes");
         return false;
     }
@@ -311,7 +324,7 @@ fn sync_now(
                             put_url.append("?ext=");
                             put_url.append(ext_of_rel(rel));
                             var up_resp: u8[>..] = [];
-                            let ucode = gd_http_upload_file(put_url, token, local_path, up_resp);
+                            let ucode = gd_http_upload_file(put_url, token, local_path, enc_key, up_resp);
                             if ucode != 200 {
                                 format(out_err, "media upload failed (HTTP ", ucode, "): ", up_resp);
                                 return false;
@@ -374,35 +387,68 @@ fn sync_now(
     var pulled_attachments: i64 = 0;
     var downloaded_media: i64 = 0;
 
-    // Apply pulled entries
+    // Apply pulled entries (decrypting GDE1 payloads when present)
     let pentries = json::member(pull_root, "entries");
     if pentries {
         var e = pentries.first;
         while e {
             let uuid = j_get_str(e, "uuid");
-            let title = j_get_str(e, "title");
-            let body = j_get_str(e, "body");
-            let mood = j_get_str(e, "mood");
+            let raw_title = j_get_str(e, "title");
             let created = j_get_i64(e, "created_at");
             let updated = j_get_i64(e, "updated_at");
             let del_at, is_del = json::as_i64(json::member(e, "deleted_at"));
 
-            var tags_csv: u8[>..] = [];
-            let tnode = json::member(e, "tags");
-            if tnode {
-                var tc = tnode.first;
-                while tc {
-                    let ts, tok = json::as_string(tc);
-                    if tok {
-                        if tags_csv.len > 0 { tags_csv.push(','); }
-                        tags_csv.append(ts);
-                    }
-                    tc .= tc.next;
+            if raw_title.len >= 5 && raw_title[0..5] == "GDE1:" {
+                var plain_json: u8[>..] = [];
+                if !gd_e2ee_decrypt_str(raw_title, enc_key, plain_json) {
+                    out_err.append(last_error());
+                    return false;
                 }
-            }
-
-            if gd_sync_upsert_entry(uuid, title, body, mood, tags_csv, created, updated, del_at, is_del) {
-                pulled_entries++;
+                var edoc: json::Node[>..] = [];
+                var edec: u8[>..] = [];
+                let eroot, eerr = json::parse(plain_json, edoc, edec);
+                guard eroot else {
+                    out_err.append(eerr);
+                    return false;
+                }
+                let title = j_get_str(eroot, "title");
+                let body = j_get_str(eroot, "body");
+                let mood = j_get_str(eroot, "mood");
+                var tags_csv: u8[>..] = [];
+                let tnode = json::member(eroot, "tags");
+                if tnode {
+                    var tc = tnode.first;
+                    while tc {
+                        let ts, tok = json::as_string(tc);
+                        if tok {
+                            if tags_csv.len > 0 { tags_csv.push(','); }
+                            tags_csv.append(ts);
+                        }
+                        tc .= tc.next;
+                    }
+                }
+                if gd_sync_upsert_entry(uuid, title, body, mood, tags_csv, created, updated, del_at, is_del) {
+                    pulled_entries++;
+                }
+            } else {
+                let body = j_get_str(e, "body");
+                let mood = j_get_str(e, "mood");
+                var tags_csv: u8[>..] = [];
+                let tnode = json::member(e, "tags");
+                if tnode {
+                    var tc = tnode.first;
+                    while tc {
+                        let ts, tok = json::as_string(tc);
+                        if tok {
+                            if tags_csv.len > 0 { tags_csv.push(','); }
+                            tags_csv.append(ts);
+                        }
+                        tc .= tc.next;
+                    }
+                }
+                if gd_sync_upsert_entry(uuid, raw_title, body, mood, tags_csv, created, updated, del_at, is_del) {
+                    pulled_entries++;
+                }
             }
             e .= e.next;
         }
@@ -439,7 +485,11 @@ fn sync_now(
                     dl_url.append(remote_url);
                     dl_url.append("/api/v1/media/");
                     dl_url.append(sha);
-                    let dcode = gd_http_download_file(dl_url, token, dst);
+                    let dcode = gd_http_download_file(dl_url, token, dst, enc_key);
+                    if dcode == -2 {
+                        out_err.append(last_error());
+                        return false;
+                    }
                     if dcode == 200 {
                         downloaded_media++;
                     }

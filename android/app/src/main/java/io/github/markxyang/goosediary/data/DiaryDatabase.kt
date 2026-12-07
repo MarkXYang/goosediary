@@ -315,13 +315,15 @@ class DiaryDatabase(private val context: Context) :
     fun getSyncConfig(): SyncConfig {
         val url = getSyncState("remote_url") ?: ""
         val tok = getSyncState("auth_token") ?: ""
+        val ekey = getSyncState("enc_key") ?: ""
         val last = getSyncState("last_sync_at")?.toLongOrNull() ?: 0L
-        return SyncConfig(url, tok, last)
+        return SyncConfig(url, tok, ekey, last)
     }
 
-    fun saveSyncConfig(url: String, token: String) {
+    fun saveSyncConfig(url: String, token: String, encKey: String) {
         setSyncState("remote_url", url.trim().trimEnd('/'))
         setSyncState("auth_token", token)
+        setSyncState("enc_key", encKey)
     }
 
     fun setLastSyncAt(epoch: Long) {

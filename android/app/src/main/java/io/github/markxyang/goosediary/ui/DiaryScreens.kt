@@ -2,9 +2,14 @@ package io.github.markxyang.goosediary.ui
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.hardware.biometrics.BiometricPrompt
 import android.net.Uri
+import android.os.Build
+import android.os.CancellationSignal
 import android.widget.MediaController
 import android.widget.VideoView
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material.icons.filled.Lock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -81,8 +86,20 @@ fun GooseDiaryApp(vm: DiaryViewModel) {
     val activeEntry by vm.activeEntry.collectAsState()
     val syncConfig by vm.syncConfig.collectAsState()
     val themeMode by vm.themeMode.collectAsState()
+    val pinEnabled by vm.pinEnabled.collectAsState()
+    val biometricEnabled by vm.biometricEnabled.collectAsState()
+    val isLocked by vm.isLocked.collectAsState()
     val isSyncing by vm.isSyncing.collectAsState()
     val statusMsg by vm.statusMessage.collectAsState()
+
+    if (isLocked) {
+        LockScreen(
+            biometricEnabled = biometricEnabled,
+            onVerifyPin = vm::verifyPin,
+            onBiometricSuccess = vm::unlockWithBiometric
+        )
+        return
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showSyncSettings by remember { mutableStateOf(false) }
@@ -98,12 +115,17 @@ fun GooseDiaryApp(vm: DiaryViewModel) {
         SyncSettingsDialog(
             initialUrl = syncConfig.remoteUrl,
             initialToken = syncConfig.authToken,
+            initialEncKey = syncConfig.encKey,
             lastSyncAt = syncConfig.lastSyncAt,
             themeMode = themeMode,
+            pinEnabled = pinEnabled,
+            biometricEnabled = biometricEnabled,
             onThemeChange = vm::setThemeMode,
+            onSetPin = vm::setPin,
+            onSetBiometric = vm::setBiometricEnabled,
             onDismiss = { showSyncSettings = false },
-            onSave = { url, tok ->
-                vm.saveSyncConfig(url, tok)
+            onSave = { url, tok, key ->
+                vm.saveSyncConfig(url, tok, key)
                 showSyncSettings = false
             },
             onFullSync = {
@@ -544,21 +566,31 @@ private fun MediaViewerDialog(
 private fun SyncSettingsDialog(
     initialUrl: String,
     initialToken: String,
+    initialEncKey: String,
     lastSyncAt: Long,
     themeMode: ThemeMode,
+    pinEnabled: Boolean,
+    biometricEnabled: Boolean,
     onThemeChange: (ThemeMode) -> Unit,
+    onSetPin: (String) -> Unit,
+    onSetBiometric: (Boolean) -> Unit,
     onDismiss: () -> Unit,
-    onSave: (String, String) -> Unit,
+    onSave: (String, String, String) -> Unit,
     onFullSync: () -> Unit
 ) {
     var url by remember { mutableStateOf(initialUrl) }
     var token by remember { mutableStateOf(initialToken) }
+    var encKey by remember { mutableStateOf(initialEncKey) }
+    var newPin by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Settings") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     text = "Appearance",
                     style = MaterialTheme.typography.titleSmall,
@@ -578,7 +610,7 @@ private fun SyncSettingsDialog(
                 }
                 HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
                 Text(
-                    text = "Cloud Sync",
+                    text = "Cloud Sync & E2EE",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -597,22 +629,75 @@ private fun SyncSettingsDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                OutlinedTextField(
+                    value = encKey,
+                    onValueChange = { encKey = it },
+                    label = { Text("E2EE Passphrase (optional)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Text(
                     text = "Last sync: ${if (lastSyncAt > 0) formatEpoch(lastSyncAt) else "never"}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                Text(
+                    text = "App Lock (PIN / Biometric)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = newPin,
+                        onValueChange = { if (it.length <= 6 && it.all { ch -> ch.isDigit() }) newPin = it },
+                        label = { Text(if (pinEnabled) "New PIN (4-6 digits)" else "Set PIN (4-6 digits)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = {
+                            if (newPin.length >= 4) {
+                                onSetPin(newPin)
+                                newPin = ""
+                            }
+                        },
+                        enabled = newPin.length >= 4
+                    ) {
+                        Text("Set")
+                    }
+                }
+                if (pinEnabled) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Biometric unlock (API 28+)")
+                        Switch(checked = biometricEnabled, onCheckedChange = onSetBiometric)
+                    }
+                    TextButton(onClick = { onSetPin("") }) {
+                        Text("Disable PIN Lock", color = MaterialTheme.colorScheme.error)
+                    }
+                }
             }
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = {
-                    onSave(url, token)
+                    onSave(url, token, encKey)
                     onFullSync()
                 }) {
                     Text("Save & Full Sync")
                 }
-                Button(onClick = { onSave(url, token) }) {
+                Button(onClick = { onSave(url, token, encKey) }) {
                     Text("Save")
                 }
             }
@@ -621,4 +706,98 @@ private fun SyncSettingsDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
+}
+
+@Composable
+private fun LockScreen(
+    biometricEnabled: Boolean,
+    onVerifyPin: (String) -> Boolean,
+    onBiometricSuccess: () -> Unit
+) {
+    val context = LocalContext.current
+    var pin by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    fun triggerBiometric() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                val prompt = BiometricPrompt.Builder(context)
+                    .setTitle("Unlock GooseDiary")
+                    .setSubtitle("Authenticate to access your private diary")
+                    .setNegativeButton("Use PIN", context.mainExecutor) { _, _ -> }
+                    .build()
+                prompt.authenticate(
+                    CancellationSignal(),
+                    context.mainExecutor,
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
+                            onBiometricSuccess()
+                        }
+                    }
+                )
+            } catch (_: Exception) {
+                errorMsg = "Biometric prompt unavailable; use PIN."
+            }
+        }
+    }
+
+    LaunchedEffect(biometricEnabled) {
+        if (biometricEnabled) triggerBiometric()
+    }
+
+    Surface(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(32.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                Icons.Default.Lock,
+                contentDescription = "Locked",
+                modifier = Modifier.size(56.dp),
+                tint = MaterialTheme.colorScheme.primary
+            )
+            Spacer(Modifier.height(12.dp))
+            Text("GooseDiary Locked", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(16.dp))
+            OutlinedTextField(
+                value = pin,
+                onValueChange = {
+                    if (it.length <= 6 && it.all { ch -> ch.isDigit() }) {
+                        pin = it
+                        errorMsg = null
+                    }
+                },
+                label = { Text("Enter PIN") },
+                visualTransformation = PasswordVisualTransformation(),
+                singleLine = true,
+                modifier = Modifier.width(220.dp)
+            )
+            if (errorMsg != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(errorMsg!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+            Spacer(Modifier.height(16.dp))
+            Button(
+                onClick = {
+                    if (!onVerifyPin(pin)) {
+                        errorMsg = "Incorrect PIN"
+                        pin = ""
+                    }
+                },
+                modifier = Modifier.width(220.dp)
+            ) {
+                Text("Unlock")
+            }
+            if (biometricEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { triggerBiometric() },
+                    modifier = Modifier.width(220.dp)
+                ) {
+                    Text("Use Fingerprint / Face")
+                }
+            }
+        }
+    }
 }

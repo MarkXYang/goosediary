@@ -106,7 +106,12 @@ Interactive OS-dependent features that require a desktop session:
   - `SC-05`: Bidirectional edit & new entry from Device B synced back to Device A with FTS5 re-indexing
   - `SC-06`: Soft-delete tombstone propagated from Device A to Device B (`list` hides it, `list --all` shows `[DELETED]`)
   - `SC-07`: `sync status` accurately reports configured URL and auth state
-- **Total:** **55 / 55 passed, 0 failed**
+- **Phase 5 Result (`tests/test_e2ee.sh`):** **12 / 12 assertions passed, 0 failed**
+  - `E2E-01`: Device A enables E2EE (`--key`), pushes encrypted entry & encrypted image blob
+  - `E2E-02`: Zero-knowledge server proof — server DB stores `GDE1:` ciphertext (no plaintext title/body) and server media blob starts with `GDE1` (no plaintext PNG bytes)
+  - `E2E-03`: Device B with wrong passphrase cleanly fails HMAC verification
+  - `E2E-04`: Device B with correct passphrase decrypts entry, re-indexes FTS5, and recovers photo byte-for-byte
+- **Total:** **67 / 67 passed, 0 failed**
 - **Build Artifacts Verified:** `build/goosediary` (1.6 MB, linked cleanly with embedded SQLite3 FTS5 + Goose runtime)
 
 ---
