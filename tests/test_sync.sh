@@ -148,6 +148,14 @@ assert_not_contains "SC-06 tombstone hides deleted entry on Device B" "$OUT" "Cr
 OUT="$($DEV_B list --all)"
 assert_contains "SC-06 tombstone visible with --all on Device B" "$OUT" "[DELETED]"
 
+# SC-08: Restore on Device A propagates back to Device B
+sleep 1
+$DEV_A restore 2 >/dev/null
+$DEV_A sync >/dev/null
+$DEV_B sync >/dev/null
+OUT="$($DEV_B list)"
+assert_contains "SC-08 restored entry reappears on Device B after sync" "$OUT" "Created on Device B"
+
 # SC-07: Sync status output
 OUT="$($DEV_A sync status)"
 assert_contains "SC-07 sync status shows configured URL" "$OUT" "$URL"

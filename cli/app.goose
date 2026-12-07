@@ -92,6 +92,8 @@ fn print_help() {
     print("      --tag <tags>          Replace tags (comma-separated)");
     print("      --editor              Edit body in $EDITOR");
     print("  delete <id> [--hard]    Delete an entry (soft-delete tombstone by default)");
+    print("  trash [--limit <n>]     List soft-deleted entries in the Trash bin");
+    print("  restore <id>            Restore a soft-deleted entry from Trash");
     print("  attach <id> <file>...   Attach picture(s)/video(s)/file(s) to an entry");
     print("  media [entry_id]        List attached pictures & videos");
     print("  open <attachment_id>    Open an attached picture/video with OS viewer");
@@ -588,6 +590,43 @@ fn cmd_delete(cmd_args: u8[:][:]) {
     }
 }
 
+fn cmd_trash(cmd_args: u8[:][:], as_json: bool) {
+    var limit: i64 = 50;
+    var i = 0;
+    while i < cmd_args.len {
+        if cmd_args[i] == "--limit" && i + 1 < cmd_args.len {
+            let n, ok = parse_int(cmd_args[i + 1]);
+            if ok && n > 0 { limit = n; }
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    var out: u8[>..] = [];
+    if !diary::list_trash_json(limit, out) {
+        print_err(diary::last_error());
+        return;
+    }
+    print_entry_list(out, as_json);
+}
+
+fn cmd_restore(cmd_args: u8[:][:]) {
+    if cmd_args.len < 1 {
+        print_err("usage: goosediary restore <id>");
+        return;
+    }
+    let id, ok = parse_int(cmd_args[0]);
+    if !ok {
+        print_err("invalid entry id");
+        return;
+    }
+    if !diary::restore_entry(id) {
+        print_err(diary::last_error());
+        return;
+    }
+    print("Restored entry #", id);
+}
+
 fn cmd_attach(cmd_args: u8[:][:], data_dir: const u8[:], as_json: bool) {
     if cmd_args.len < 2 {
         print_err("usage: goosediary attach <entry_id> <file> [file2 ...]");
@@ -869,6 +908,10 @@ fn run() {
         cmd_edit(cmd_args, as_json);
     } else if cmd == "delete" || cmd == "rm" {
         cmd_delete(cmd_args);
+    } else if cmd == "trash" {
+        cmd_trash(cmd_args, as_json);
+    } else if cmd == "restore" {
+        cmd_restore(cmd_args);
     } else if cmd == "attach" {
         cmd_attach(cmd_args, data_dir, as_json);
     } else if cmd == "media" {

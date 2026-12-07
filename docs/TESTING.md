@@ -97,8 +97,8 @@ Interactive OS-dependent features that require a desktop session:
 
 - **Date:** 2026-12-06
 - **Command:** `make test`
-- **Phase 1 Result (`tests/run_tests.sh`):** **38 / 38 assertions passed, 0 failed**
-- **Phase 2 Result (`tests/test_sync.sh`):** **17 / 17 assertions passed, 0 failed**
+- **Phase 1 & 6 Result (`tests/run_tests.sh`):** **43 / 43 assertions passed, 0 failed** (including `TC-17` Trash & Restore with FTS5 re-indexing)
+- **Phase 2 & 6 Result (`tests/test_sync.sh`):** **18 / 18 assertions passed, 0 failed** (including `SC-08` Restore propagation across synced devices)
   - `SC-01`: Sync server `/health` check
   - `SC-02`: Device A pushes entry + 2 attachments + uploads image & video blobs
   - `SC-03`: Invalid Bearer token rejected with HTTP `401`
@@ -111,7 +111,7 @@ Interactive OS-dependent features that require a desktop session:
   - `E2E-02`: Zero-knowledge server proof — server DB stores `GDE1:` ciphertext (no plaintext title/body) and server media blob starts with `GDE1` (no plaintext PNG bytes)
   - `E2E-03`: Device B with wrong passphrase cleanly fails HMAC verification
   - `E2E-04`: Device B with correct passphrase decrypts entry, re-indexes FTS5, and recovers photo byte-for-byte
-- **Total:** **67 / 67 passed, 0 failed**
+- **Total:** **73 / 73 passed, 0 failed**
 - **Build Artifacts Verified:** `build/goosediary` (1.6 MB, linked cleanly with embedded SQLite3 FTS5 + Goose runtime)
 
 ---

@@ -523,6 +523,58 @@ int gd_c_entry_delete(int64_t id, int hard) {
     return 1;
 }
 
+int gd_c_entry_restore(int64_t id) {
+    if (!g_db) { set_err("database not open"); return 0; }
+    int64_t now = (int64_t)time(NULL);
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(g_db,
+        "UPDATE entries SET deleted_at = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL;",
+        -1, &st, NULL) != SQLITE_OK) {
+        set_sql_err("entry_restore prepare");
+        return 0;
+    }
+    sqlite3_bind_int64(st, 1, now);
+    sqlite3_bind_int64(st, 2, id);
+    int rc = sqlite3_step(st);
+    sqlite3_finalize(st);
+    if (rc != SQLITE_DONE) {
+        set_sql_err("entry_restore step");
+        return 0;
+    }
+    if (sqlite3_changes(g_db) == 0) {
+        set_err("deleted entry not found");
+        return 0;
+    }
+    refresh_fts(id);
+    return 1;
+}
+
+static void emit_entry_obj(sqlite3_stmt *st, int include_attachments, gd_append_fn append, void *ctx);
+
+int gd_c_entry_list_trash_json(int64_t limit, gd_append_fn append, void *ctx) {
+    if (!g_db) { set_err("database not open"); return 0; }
+    if (limit <= 0) limit = 50;
+    sqlite3_stmt *st = NULL;
+    const char *sql =
+        "SELECT id, uuid, title, body, mood, created_at, updated_at, deleted_at "
+        "FROM entries WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, id DESC LIMIT ?;";
+    if (sqlite3_prepare_v2(g_db, sql, -1, &st, NULL) != SQLITE_OK) {
+        set_sql_err("entry_list_trash prepare");
+        return 0;
+    }
+    sqlite3_bind_int64(st, 1, limit);
+    json_put_raw(append, ctx, "[");
+    int first = 1;
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        if (!first) json_put_raw(append, ctx, ",");
+        first = 0;
+        emit_entry_obj(st, 0, append, ctx);
+    }
+    json_put_raw(append, ctx, "]");
+    sqlite3_finalize(st);
+    return 1;
+}
+
 /* ---- JSON serializers for entries & attachments ---- */
 static void emit_tags_array(int64_t entry_id, gd_append_fn append, void *ctx) {
     json_put_raw(append, ctx, "[");

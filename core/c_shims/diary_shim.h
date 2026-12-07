@@ -22,6 +22,8 @@ extern int64_t gd_c_entry_create(const char *t, int64_t tl, const char *b, int64
 extern int     gd_c_entry_update(int64_t id, const char *t, int64_t tl, const char *b, int64_t bl,
                                  const char *m, int64_t ml, const char *tags, int64_t tagsl, int update_tags);
 extern int     gd_c_entry_delete(int64_t id, int hard);
+extern int     gd_c_entry_restore(int64_t id);
+extern int     gd_c_entry_list_trash_json(int64_t limit, gd_append_fn append, void *ctx);
 extern int     gd_c_entry_get_json(int64_t id, gd_append_fn append, void *ctx);
 extern int     gd_c_entry_list_json(const char *tag, int64_t tag_len, int64_t limit,
                                     int include_deleted, gd_append_fn append, void *ctx);
@@ -109,6 +111,14 @@ static uint8_t gd_entry_update(int64_t id, sl_u8 title, sl_u8 body, sl_u8 mood, 
 
 static uint8_t gd_entry_delete(int64_t id, uint8_t hard) {
     return gd_c_entry_delete(id, hard ? 1 : 0) ? 1 : 0;
+}
+
+static uint8_t gd_entry_restore(int64_t id) {
+    return gd_c_entry_restore(id) ? 1 : 0;
+}
+
+static uint8_t gd_entry_list_trash_json(int64_t limit, gs_rref out) {
+    return gd_c_entry_list_trash_json(limit, gd_gs_append_cb, &out) ? 1 : 0;
 }
 
 static uint8_t gd_entry_get_json(int64_t id, gs_rref out) {

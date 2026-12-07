@@ -146,15 +146,27 @@ assert_contains "TC-13 rm-media removes attachment #4" "$OUT" "Removed attachmen
 OUT="$($GD media 2)"
 assert_not_contains "TC-13 removed attachment hidden from media list" "$OUT" "notes.txt"
 
-# TC-14: Soft-delete entry (tombstone) & --all visibility
+# TC-14: Soft-delete entry (tombstone), trash bin & restore
 OUT="$($GD delete 1)"
 assert_contains "TC-14 soft delete reports tombstone" "$OUT" "soft-delete tombstone"
 OUT="$($GD list)"
 assert_not_contains "TC-14 soft-deleted entry hidden from list" "$OUT" "Alpine Hike"
 OUT="$($GD search "summit")"
 assert_contains "TC-14 soft-deleted entry removed from FTS5" "$OUT" "No entries found."
+OUT="$($GD trash)"
+assert_contains "TC-14 trash lists soft-deleted entry" "$OUT" "Alpine Hike"
 OUT="$($GD list --all)"
 assert_contains "TC-14 soft-deleted entry visible with --all" "$OUT" "[DELETED]"
+
+# TC-17: Restore from Trash & verify FTS5 re-index
+OUT="$($GD restore 1)"
+assert_contains "TC-17 restore recovers entry #1" "$OUT" "Restored entry #1"
+OUT="$($GD list)"
+assert_contains "TC-17 restored entry visible in list" "$OUT" "Alpine Hike"
+OUT="$($GD search "summit")"
+assert_contains "TC-17 restored entry searchable in FTS5" "$OUT" "Alpine Hike"
+OUT="$($GD trash)"
+assert_contains "TC-17 trash is now empty" "$OUT" "No entries found."
 
 # TC-15: Hard-delete entry
 OUT="$($GD delete 1 --hard)"

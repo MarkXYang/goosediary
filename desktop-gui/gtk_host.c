@@ -47,6 +47,8 @@ extern int64_t gd_c_entry_create(const char *t, int64_t tl, const char *b, int64
 extern int     gd_c_entry_update(int64_t id, const char *t, int64_t tl, const char *b, int64_t bl,
                                  const char *m, int64_t ml, const char *tags, int64_t tagsl, int update_tags);
 extern int     gd_c_entry_delete(int64_t id, int hard);
+extern int     gd_c_entry_restore(int64_t id);
+extern int     gd_c_entry_list_trash_json(int64_t limit, gd_append_fn append, void *ctx);
 extern int     gd_c_entry_get_json(int64_t id, gd_append_fn append, void *ctx);
 extern int     gd_c_entry_list_json(const char *tag, int64_t tag_len, int64_t limit,
                                     int include_deleted, gd_append_fn append, void *ctx);
@@ -221,11 +223,14 @@ typedef struct {
     GtkWidget *media_frame;
     GtkWidget *status_label;
     GtkWidget *save_btn;
+    GtkWidget *restore_btn;
     GtkWidget *delete_btn;
     GtkWidget *attach_btn;
+    GtkWidget *trash_toggle;
 
     int64_t current_id;
     gboolean suppress_select;
+    gboolean trash_mode;
 } DiaryApp;
 
 static DiaryApp g_app = {0};
@@ -352,6 +357,10 @@ static void clear_editor(void) {
     gtk_text_buffer_set_text(buf, "", 0);
     gtk_widget_set_visible(g_app.media_frame, FALSE);
     gtk_widget_set_sensitive(g_app.save_btn, FALSE);
+    gtk_widget_set_visible(g_app.save_btn, !g_app.trash_mode);
+    gtk_widget_set_visible(g_app.restore_btn, g_app.trash_mode);
+    gtk_widget_set_sensitive(g_app.restore_btn, FALSE);
+    gtk_button_set_label(GTK_BUTTON(g_app.delete_btn), g_app.trash_mode ? "Delete Forever" : "Delete");
     gtk_widget_set_sensitive(g_app.delete_btn, FALSE);
     gtk_widget_set_sensitive(g_app.attach_btn, FALSE);
 }
@@ -390,9 +399,13 @@ static void load_entry(int64_t id) {
 
     populate_attachments(raw->str);
 
-    gtk_widget_set_sensitive(g_app.save_btn, TRUE);
+    gtk_widget_set_visible(g_app.save_btn, !g_app.trash_mode);
+    gtk_widget_set_sensitive(g_app.save_btn, !g_app.trash_mode);
+    gtk_widget_set_visible(g_app.restore_btn, g_app.trash_mode);
+    gtk_widget_set_sensitive(g_app.restore_btn, g_app.trash_mode);
+    gtk_button_set_label(GTK_BUTTON(g_app.delete_btn), g_app.trash_mode ? "Delete Forever" : "Delete");
     gtk_widget_set_sensitive(g_app.delete_btn, TRUE);
-    gtk_widget_set_sensitive(g_app.attach_btn, TRUE);
+    gtk_widget_set_sensitive(g_app.attach_btn, !g_app.trash_mode);
 
     g_free(meta); g_free(title); g_free(body); g_free(mood); g_free(tags); g_free(uuid);
     g_string_free(ts_c, TRUE); g_string_free(ts_u, TRUE);
@@ -417,7 +430,9 @@ static void refresh_timeline(int64_t select_id) {
 
     const char *q = gtk_editable_get_text(GTK_EDITABLE(g_app.search_entry));
     GString *raw = g_string_new("");
-    if (q && *q) {
+    if (g_app.trash_mode) {
+        gd_c_entry_list_trash_json(100, gstring_append_cb, raw);
+    } else if (q && *q) {
         gd_c_entry_search_json(q, (int64_t)strlen(q), 100, gstring_append_cb, raw);
     } else {
         gd_c_entry_list_json("", 0, 100, 0, gstring_append_cb, raw);
@@ -541,11 +556,31 @@ static void on_save_clicked(GtkButton *btn, gpointer user_data) {
 static void on_delete_clicked(GtkButton *btn, gpointer user_data) {
     (void)btn; (void)user_data;
     if (g_app.current_id <= 0) return;
-    if (gd_c_entry_delete(g_app.current_id, 0)) {
+    int hard = g_app.trash_mode ? 1 : 0;
+    if (gd_c_entry_delete(g_app.current_id, hard)) {
         g_app.current_id = 0;
         refresh_timeline(0);
-        set_status("Entry deleted (soft-delete tombstone recorded for sync).");
+        set_status(hard ? "Permanently deleted entry." : "Moved entry to Trash (sync tombstone recorded).");
     }
+}
+
+static void on_restore_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn; (void)user_data;
+    if (g_app.current_id <= 0) return;
+    if (gd_c_entry_restore(g_app.current_id)) {
+        g_app.current_id = 0;
+        refresh_timeline(0);
+        set_status("Entry restored from Trash.");
+    }
+}
+
+static void on_trash_toggled(GtkToggleButton *btn, gpointer user_data) {
+    (void)user_data;
+    g_app.trash_mode = gtk_toggle_button_get_active(btn);
+    g_app.current_id = 0;
+    gtk_widget_set_sensitive(g_app.search_entry, !g_app.trash_mode);
+    refresh_timeline(0);
+    set_status(g_app.trash_mode ? "Viewing Trash (select an entry to Restore or Delete Forever)." : "Ready.");
 }
 
 static void on_attach_file_done(GObject *source, GAsyncResult *res, gpointer user_data) {
@@ -712,6 +747,10 @@ static void on_activate(GtkApplication *app, gpointer user_data) {
     g_signal_connect(g_app.attach_btn, "clicked", G_CALLBACK(on_attach_clicked), NULL);
     gtk_header_bar_pack_start(GTK_HEADER_BAR(header), g_app.attach_btn);
 
+    g_app.trash_toggle = gtk_toggle_button_new_with_label("Trash");
+    g_signal_connect(g_app.trash_toggle, "toggled", G_CALLBACK(on_trash_toggled), NULL);
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(header), g_app.trash_toggle);
+
     GtkWidget *sync_cfg_btn = gtk_button_new_from_icon_name("emblem-system-symbolic");
     gtk_widget_set_tooltip_text(sync_cfg_btn, "Sync Settings");
     g_signal_connect(sync_cfg_btn, "clicked", G_CALLBACK(on_sync_settings_clicked), NULL);
@@ -817,11 +856,17 @@ static void on_activate(GtkApplication *app, gpointer user_data) {
     gtk_widget_add_css_class(g_app.save_btn, "suggested-action");
     g_signal_connect(g_app.save_btn, "clicked", G_CALLBACK(on_save_clicked), NULL);
 
+    g_app.restore_btn = gtk_button_new_with_label("Restore");
+    gtk_widget_add_css_class(g_app.restore_btn, "suggested-action");
+    gtk_widget_set_visible(g_app.restore_btn, FALSE);
+    g_signal_connect(g_app.restore_btn, "clicked", G_CALLBACK(on_restore_clicked), NULL);
+
     GtkWidget *spacer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_set_hexpand(spacer, TRUE);
 
     gtk_box_append(GTK_BOX(act_row), g_app.delete_btn);
     gtk_box_append(GTK_BOX(act_row), spacer);
+    gtk_box_append(GTK_BOX(act_row), g_app.restore_btn);
     gtk_box_append(GTK_BOX(act_row), g_app.save_btn);
     gtk_box_append(GTK_BOX(right), act_row);
 

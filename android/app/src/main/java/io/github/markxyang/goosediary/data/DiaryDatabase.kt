@@ -140,6 +140,54 @@ class DiaryDatabase(private val context: Context) :
         return writableDatabase.update("entries", cv, "id = ? AND deleted_at IS NULL", arrayOf(id.toString())) > 0
     }
 
+    fun restoreEntry(id: Long): Boolean {
+        val now = nowSec()
+        val cv = ContentValues().apply {
+            putNull("deleted_at")
+            put("updated_at", now)
+        }
+        return writableDatabase.update("entries", cv, "id = ? AND deleted_at IS NOT NULL", arrayOf(id.toString())) > 0
+    }
+
+    fun hardDeleteEntry(id: Long): Boolean {
+        return writableDatabase.delete("entries", "id = ?", arrayOf(id.toString())) > 0
+    }
+
+    fun listTrashEntries(): List<DiaryEntry> {
+        val db = readableDatabase
+        val out = mutableListOf<DiaryEntry>()
+        db.rawQuery(
+            """
+            SELECT e.id, e.uuid, e.title, e.body, e.mood, e.created_at, e.updated_at, e.deleted_at,
+                   (SELECT COUNT(*) FROM attachments a WHERE a.entry_id = e.id AND a.deleted_at IS NULL)
+            FROM entries e
+            WHERE e.deleted_at IS NOT NULL
+            ORDER BY e.deleted_at DESC, e.id DESC
+            LIMIT 200
+            """.trimIndent(),
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getLong(0)
+                out.add(
+                    DiaryEntry(
+                        id = id,
+                        uuid = c.getString(1),
+                        title = c.getString(2),
+                        body = c.getString(3),
+                        mood = c.getString(4),
+                        tags = getTags(db, id),
+                        createdAt = c.getLong(5),
+                        updatedAt = c.getLong(6),
+                        deletedAt = if (c.isNull(7)) null else c.getLong(7),
+                        attachmentCount = c.getInt(8)
+                    )
+                )
+            }
+        }
+        return out
+    }
+
     fun listEntries(query: String = ""): List<DiaryEntry> {
         val db = readableDatabase
         val q = query.trim()

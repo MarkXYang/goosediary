@@ -37,6 +37,12 @@ class DiaryViewModel(app: Application) : AndroidViewModel(app) {
     private val _entries = MutableStateFlow<List<DiaryEntry>>(emptyList())
     val entries: StateFlow<List<DiaryEntry>> = _entries.asStateFlow()
 
+    private val _trashEntries = MutableStateFlow<List<DiaryEntry>>(emptyList())
+    val trashEntries: StateFlow<List<DiaryEntry>> = _trashEntries.asStateFlow()
+
+    private val _showTrash = MutableStateFlow(false)
+    val showTrash: StateFlow<Boolean> = _showTrash.asStateFlow()
+
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
@@ -114,8 +120,32 @@ class DiaryViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshList() {
         val q = _searchQuery.value
         viewModelScope.launch(Dispatchers.IO) {
-            val list = db.listEntries(q)
-            _entries.value = list
+            _entries.value = db.listEntries(q)
+            _trashEntries.value = db.listTrashEntries()
+        }
+    }
+
+    fun setShowTrash(show: Boolean) {
+        _showTrash.value = show
+        refreshList()
+    }
+
+    fun restoreEntry(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (db.restoreEntry(id)) {
+                _entries.value = db.listEntries(_searchQuery.value)
+                _trashEntries.value = db.listTrashEntries()
+                _statusMessage.value = "Entry restored."
+            }
+        }
+    }
+
+    fun hardDeleteEntry(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (db.hardDeleteEntry(id)) {
+                _trashEntries.value = db.listTrashEntries()
+                _statusMessage.value = "Entry permanently deleted."
+            }
         }
     }
 
@@ -155,7 +185,8 @@ class DiaryViewModel(app: Application) : AndroidViewModel(app) {
             if (db.softDeleteEntry(id)) {
                 _activeEntry.value = null
                 _entries.value = db.listEntries(_searchQuery.value)
-                _statusMessage.value = "Entry deleted (sync tombstone recorded)."
+                _trashEntries.value = db.listTrashEntries()
+                _statusMessage.value = "Moved to Trash (can be restored)."
             }
         }
     }
@@ -200,6 +231,7 @@ class DiaryViewModel(app: Application) : AndroidViewModel(app) {
             }
             _syncConfig.value = withContext(Dispatchers.IO) { db.getSyncConfig() }
             _entries.value = withContext(Dispatchers.IO) { db.listEntries(_searchQuery.value) }
+            _trashEntries.value = withContext(Dispatchers.IO) { db.listTrashEntries() }
             val cur = _activeEntry.value
             if (cur != null) {
                 _activeEntry.value = withContext(Dispatchers.IO) { db.getEntry(cur.id) }

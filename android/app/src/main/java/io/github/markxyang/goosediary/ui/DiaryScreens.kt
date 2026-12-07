@@ -82,6 +82,8 @@ private fun decodeSampledBitmap(file: File, reqWidth: Int, reqHeight: Int): Bitm
 @Composable
 fun GooseDiaryApp(vm: DiaryViewModel) {
     val entries by vm.entries.collectAsState()
+    val trashEntries by vm.trashEntries.collectAsState()
+    val showTrash by vm.showTrash.collectAsState()
     val query by vm.searchQuery.collectAsState()
     val activeEntry by vm.activeEntry.collectAsState()
     val syncConfig by vm.syncConfig.collectAsState()
@@ -147,15 +149,25 @@ fun GooseDiaryApp(vm: DiaryViewModel) {
             onAttachUri = { uri -> vm.attachMedia(entry.id, uri) },
             onRemoveAttachment = { attId -> vm.removeAttachment(entry.id, attId) }
         )
+    } else if (showTrash) {
+        TrashScreen(
+            entries = trashEntries,
+            snackbarHostState = snackbarHostState,
+            onBack = { vm.setShowTrash(false) },
+            onRestore = vm::restoreEntry,
+            onDeleteForever = vm::hardDeleteEntry
+        )
     } else {
         TimelineScreen(
             entries = entries,
+            trashCount = trashEntries.size,
             query = query,
             isSyncing = isSyncing,
             snackbarHostState = snackbarHostState,
             onQueryChange = vm::setSearchQuery,
             onSelectEntry = vm::openEntry,
             onNewEntry = vm::createNewEntry,
+            onOpenTrash = { vm.setShowTrash(true) },
             onSync = { vm.syncNow(false) },
             onOpenSettings = { showSyncSettings = true }
         )
@@ -166,12 +178,14 @@ fun GooseDiaryApp(vm: DiaryViewModel) {
 @Composable
 private fun TimelineScreen(
     entries: List<DiaryEntry>,
+    trashCount: Int,
     query: String,
     isSyncing: Boolean,
     snackbarHostState: SnackbarHostState,
     onQueryChange: (String) -> Unit,
     onSelectEntry: (Long) -> Unit,
     onNewEntry: () -> Unit,
+    onOpenTrash: () -> Unit,
     onSync: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -191,8 +205,14 @@ private fun TimelineScreen(
                             Icon(Icons.Default.Refresh, contentDescription = "Sync")
                         }
                     }
+                    IconButton(onClick = onOpenTrash) {
+                        Icon(
+                            Icons.Default.Delete,
+                            contentDescription = "Trash ($trashCount)"
+                        )
+                    }
                     IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = "Sync Settings")
+                        Icon(Icons.Default.Settings, contentDescription = "Settings")
                     }
                 }
             )
@@ -816,6 +836,87 @@ private fun LockScreen(
                     modifier = Modifier.width(220.dp)
                 ) {
                     Text("Use Fingerprint / Face")
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TrashScreen(
+    entries: List<DiaryEntry>,
+    snackbarHostState: SnackbarHostState,
+    onBack: () -> Unit,
+    onRestore: (Long) -> Unit,
+    onDeleteForever: (Long) -> Unit
+) {
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                title = { Text("Trash (${entries.size})", fontWeight = FontWeight.SemiBold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        if (entries.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxSize().padding(padding),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Trash is empty.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 8.dp)
+            ) {
+                items(entries, key = { it.id }) { e ->
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = e.title.ifBlank { "(untitled)" },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Deleted: ${formatEpoch(e.deletedAt ?: e.updatedAt)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (e.body.isNotBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = e.body,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Button(onClick = { onRestore(e.id) }) {
+                                    Text("Restore")
+                                }
+                                TextButton(onClick = { onDeleteForever(e.id) }) {
+                                    Text("Delete Forever", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

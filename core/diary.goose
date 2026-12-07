@@ -17,6 +17,8 @@ extern fn gd_db_close();
 extern fn gd_entry_create(title: const u8[:], body: const u8[:], mood: const u8[:], tags_csv: const u8[:]) -> i64;
 extern fn gd_entry_update(id: i64, title: const u8[:], body: const u8[:], mood: const u8[:], tags_csv: const u8[:], update_tags: bool) -> bool;
 extern fn gd_entry_delete(id: i64, hard: bool) -> bool;
+extern fn gd_entry_restore(id: i64) -> bool;
+extern fn gd_entry_list_trash_json(limit: i64, out: u8[>..]&) -> bool;
 extern fn gd_entry_get_json(id: i64, out: u8[>..]&) -> bool;
 extern fn gd_entry_list_json(tag_filter: const u8[:], limit: i64, include_deleted: bool, out: u8[>..]&) -> bool;
 extern fn gd_entry_search_json(query: const u8[:], limit: i64, out: u8[>..]&) -> bool;
@@ -97,6 +99,14 @@ fn update_entry(id: i64, title: const u8[:], body: const u8[:], mood: const u8[:
 
 fn delete_entry(id: i64, hard: bool) -> bool {
     return gd_entry_delete(id, hard);
+}
+
+fn restore_entry(id: i64) -> bool {
+    return gd_entry_restore(id);
+}
+
+fn list_trash_json(limit: i64, out: u8[>..]&) -> bool {
+    return gd_entry_list_trash_json(limit, out);
 }
 
 fn get_entry_json(id: i64, out: u8[>..]&) -> bool {

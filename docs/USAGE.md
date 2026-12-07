@@ -158,12 +158,16 @@ goosediary edit 1 --tag "fitness,running,pb"
 
 ---
 
-### `delete` (alias: `rm`) — Delete an Entry
+### `delete` (alias: `rm`), `trash`, and `restore` — Soft-Delete & Trash Recovery
 ```bash
 goosediary delete <id> [--hard]
+goosediary trash [--limit <n>]
+goosediary restore <id>
 ```
-- **Default (soft-delete):** Sets a `deleted_at` tombstone and removes the entry from `list` and `search`. Soft-deletes allow future cloud sync (Phase 2) to propagate deletions across devices.
-- **`--hard`:** Permanently deletes the entry and its tag/attachment records from SQLite.
+- **Default (`delete <id>`):** Moves the entry to Trash (sets a `deleted_at` tombstone) and removes it from `list` and `search`. Soft-deletes propagate across synced devices.
+- **`trash`:** Lists all soft-deleted entries in the Trash bin.
+- **`restore <id>`:** Recovers a soft-deleted entry from Trash, re-indexes FTS5, and bumps `updated_at` so other synced devices restore it too.
+- **`delete <id> --hard`:** Permanently deletes the entry and its tag/attachment records from SQLite.
 
 ---
 
