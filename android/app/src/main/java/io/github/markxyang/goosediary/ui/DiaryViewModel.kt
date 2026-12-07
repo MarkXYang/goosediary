@@ -20,6 +20,10 @@ class DiaryViewModel(app: Application) : AndroidViewModel(app) {
 
     private val db = DiaryDatabase(app.applicationContext)
     private val syncClient = SyncClient(db)
+    private val prefs = app.getSharedPreferences("goosediary_prefs", android.content.Context.MODE_PRIVATE)
+
+    private val _themeMode = MutableStateFlow(ThemeMode.fromKey(prefs.getString("theme_mode", "system")))
+    val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
 
     private val _entries = MutableStateFlow<List<DiaryEntry>>(emptyList())
     val entries: StateFlow<List<DiaryEntry>> = _entries.asStateFlow()
@@ -41,6 +45,11 @@ class DiaryViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         refreshList()
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        prefs.edit().putString("theme_mode", mode.key).apply()
+        _themeMode.value = mode
     }
 
     fun clearStatus() {

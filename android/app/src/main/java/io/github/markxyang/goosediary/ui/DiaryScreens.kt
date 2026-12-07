@@ -80,6 +80,7 @@ fun GooseDiaryApp(vm: DiaryViewModel) {
     val query by vm.searchQuery.collectAsState()
     val activeEntry by vm.activeEntry.collectAsState()
     val syncConfig by vm.syncConfig.collectAsState()
+    val themeMode by vm.themeMode.collectAsState()
     val isSyncing by vm.isSyncing.collectAsState()
     val statusMsg by vm.statusMessage.collectAsState()
 
@@ -98,6 +99,8 @@ fun GooseDiaryApp(vm: DiaryViewModel) {
             initialUrl = syncConfig.remoteUrl,
             initialToken = syncConfig.authToken,
             lastSyncAt = syncConfig.lastSyncAt,
+            themeMode = themeMode,
+            onThemeChange = vm::setThemeMode,
             onDismiss = { showSyncSettings = false },
             onSave = { url, tok ->
                 vm.saveSyncConfig(url, tok)
@@ -536,11 +539,14 @@ private fun MediaViewerDialog(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SyncSettingsDialog(
     initialUrl: String,
     initialToken: String,
     lastSyncAt: Long,
+    themeMode: ThemeMode,
+    onThemeChange: (ThemeMode) -> Unit,
     onDismiss: () -> Unit,
     onSave: (String, String) -> Unit,
     onFullSync: () -> Unit
@@ -550,9 +556,32 @@ private fun SyncSettingsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Sync Settings") },
+        title = { Text("Settings") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Appearance",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    ThemeMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = themeMode == mode,
+                            onClick = { onThemeChange(mode) },
+                            label = { Text(mode.label) }
+                        )
+                    }
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                Text(
+                    text = "Cloud Sync",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
                 OutlinedTextField(
                     value = url,
                     onValueChange = { url = it },
