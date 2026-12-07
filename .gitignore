@@ -4,3 +4,7 @@ build/
 *.db-wal
 *.db-shm
 .goosediary/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties

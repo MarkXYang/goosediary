@@ -1,0 +1,154 @@
+package io.github.markxyang.goosediary.ui
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.markxyang.goosediary.data.DiaryDatabase
+import io.github.markxyang.goosediary.data.DiaryEntry
+import io.github.markxyang.goosediary.data.SyncClient
+import io.github.markxyang.goosediary.data.SyncConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+class DiaryViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val db = DiaryDatabase(app.applicationContext)
+    private val syncClient = SyncClient(db)
+
+    private val _entries = MutableStateFlow<List<DiaryEntry>>(emptyList())
+    val entries: StateFlow<List<DiaryEntry>> = _entries.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _activeEntry = MutableStateFlow<DiaryEntry?>(null)
+    val activeEntry: StateFlow<DiaryEntry?> = _activeEntry.asStateFlow()
+
+    private val _syncConfig = MutableStateFlow(db.getSyncConfig())
+    val syncConfig: StateFlow<SyncConfig> = _syncConfig.asStateFlow()
+
+    private val _isSyncing = MutableStateFlow(false)
+    val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
+
+    private val _statusMessage = MutableStateFlow<String?>(null)
+    val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
+
+    init {
+        refreshList()
+    }
+
+    fun clearStatus() {
+        _statusMessage.value = null
+    }
+
+    fun resolveMediaFile(storageRel: String): File = db.resolveMediaFile(storageRel)
+
+    fun setSearchQuery(q: String) {
+        _searchQuery.value = q
+        refreshList()
+    }
+
+    fun refreshList() {
+        val q = _searchQuery.value
+        viewModelScope.launch(Dispatchers.IO) {
+            val list = db.listEntries(q)
+            _entries.value = list
+        }
+    }
+
+    fun openEntry(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _activeEntry.value = db.getEntry(id)
+        }
+    }
+
+    fun closeEntry() {
+        _activeEntry.value = null
+        refreshList()
+    }
+
+    fun createNewEntry() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val id = db.createEntry("New Entry", "", "", "")
+            if (id > 0) {
+                _activeEntry.value = db.getEntry(id)
+                _entries.value = db.listEntries(_searchQuery.value)
+            }
+        }
+    }
+
+    fun saveEntry(id: Long, title: String, body: String, mood: String, tagsCsv: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (db.updateEntry(id, title, body, mood, tagsCsv)) {
+                _activeEntry.value = db.getEntry(id)
+                _entries.value = db.listEntries(_searchQuery.value)
+                _statusMessage.value = "Saved."
+            }
+        }
+    }
+
+    fun deleteEntry(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (db.softDeleteEntry(id)) {
+                _activeEntry.value = null
+                _entries.value = db.listEntries(_searchQuery.value)
+                _statusMessage.value = "Entry deleted (sync tombstone recorded)."
+            }
+        }
+    }
+
+    fun attachMedia(entryId: Long, uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val att = db.attachFromUri(entryId, uri)
+            if (att != null) {
+                _activeEntry.value = db.getEntry(entryId)
+                _entries.value = db.listEntries(_searchQuery.value)
+                _statusMessage.value = "Attached ${att.originalName} (${att.kind})"
+            } else {
+                _statusMessage.value = "Failed to attach media."
+            }
+        }
+    }
+
+    fun removeAttachment(entryId: Long, attId: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (db.softDeleteAttachment(attId)) {
+                _activeEntry.value = db.getEntry(entryId)
+                _entries.value = db.listEntries(_searchQuery.value)
+                _statusMessage.value = "Attachment removed."
+            }
+        }
+    }
+
+    fun saveSyncConfig(url: String, token: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            db.saveSyncConfig(url, token)
+            _syncConfig.value = db.getSyncConfig()
+            _statusMessage.value = "Saved sync settings."
+        }
+    }
+
+    fun syncNow(fullSync: Boolean = false) {
+        if (_isSyncing.value) return
+        _isSyncing.value = true
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                syncClient.syncNow(fullSync)
+            }
+            _syncConfig.value = withContext(Dispatchers.IO) { db.getSyncConfig() }
+            _entries.value = withContext(Dispatchers.IO) { db.listEntries(_searchQuery.value) }
+            val cur = _activeEntry.value
+            if (cur != null) {
+                _activeEntry.value = withContext(Dispatchers.IO) { db.getEntry(cur.id) }
+            }
+            _statusMessage.value = res.message
+            _isSyncing.value = false
+        }
+    }
+}

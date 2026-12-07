@@ -119,6 +119,8 @@ Interactive OS-dependent features that require a desktop session:
   - S3-compatible upload/download verification against MinIO (private cloud) and Google Cloud Storage
 - **Phase 3 (Desktop GUI):**
   - Timeline rendering, search filtering, image thumbnail rendering, video playback launch
-- **Phase 4 (Android):**
-  - Android NDK cross-compilation of `core/` + JNI bridge tests
-  - Offline entry creation + camera photo/video capture + background sync with PostgreSQL server
+7. **Android App (`android/`, Phase 4):**
+   - Build debug APK: `cd android && ./gradlew assembleDebug` → produces `app/build/outputs/apk/debug/app-debug.apk`.
+   - Install on device/emulator: `adb install -r android/app/build/outputs/apk/debug/app-debug.apk`.
+   - Create an entry, attach a photo & video via **Attach Photo / Video**, verify inline thumbnail, fullscreen photo viewer, and in-app video playback.
+   - Open **Sync Settings** (gear icon), enter `http://<host-ip>:8080` and `<password>`, tap **Save & Full Sync** → verify entries and media sync cleanly with Desktop CLI / GTK4 GUI.
