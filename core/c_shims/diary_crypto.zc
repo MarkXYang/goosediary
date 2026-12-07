@@ -1,0 +1,579 @@
+// goosediary - End-to-End Encryption (GDE1) written in Zen-C (.zc)
+//
+// Interoperable with Android's E2eeCrypto.kt:
+//   - KDF:    PBKDF2-HMAC-SHA256(passphrase, "goosediary-e2ee-v1", 100000, 64B)
+//             -> K_enc = dk[0..31], K_mac = dk[32..63]
+//   - Cipher: AES-256-CTR (16-byte random IV)
+//   - Auth:   Encrypt-then-MAC HMAC-SHA256(K_mac, "GDE1" || iv || ciphertext)
+//   - Binary: "GDE1" (4B) || iv (16B) || ciphertext (NB) || tag (32B)
+//   - Text:   "GDE1:" + Base64(binary)
+
+include <stdint.h>
+include <stddef.h>
+include <stdio.h>
+include <stdlib.h>
+include <string.h>
+include <time.h>
+include <unistd.h>
+
+// ---- Constant lookup tables (SHA-256 K, AES S-Box, AES RCON, Base64) ----
+raw {
+    static uint32_t _gd_sha256_k(int i) {
+        static const uint32_t k[64] = {
+            0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+            0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+            0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+            0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+            0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+            0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+            0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+            0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+        };
+        return k[i];
+    }
+
+    static uint8_t _gd_aes_sbox(int i) {
+        static const uint8_t sbox[256] = {
+            0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
+            0xca,0x82,0xc9,0x7d,0xfa,0x59,0x47,0xf0,0xad,0xd4,0xa2,0xaf,0x9c,0xa4,0x72,0xc0,
+            0xb7,0xfd,0x93,0x26,0x36,0x3f,0xf7,0xcc,0x34,0xa5,0xe5,0xf1,0x71,0xd8,0x31,0x15,
+            0x04,0xc7,0x23,0xc3,0x18,0x96,0x05,0x9a,0x07,0x12,0x80,0xe2,0xeb,0x27,0xb2,0x75,
+            0x09,0x83,0x2c,0x1a,0x1b,0x6e,0x5a,0xa0,0x52,0x3b,0xd6,0xb3,0x29,0xe3,0x2f,0x84,
+            0x53,0xd1,0x00,0xed,0x20,0xfc,0xb1,0x5b,0x6a,0xcb,0xbe,0x39,0x4a,0x4c,0x58,0xcf,
+            0xd0,0xef,0xaa,0xfb,0x43,0x4d,0x33,0x85,0x45,0xf9,0x02,0x7f,0x50,0x3c,0x9f,0xa8,
+            0x51,0xa3,0x40,0x8f,0x92,0x9d,0x38,0xf5,0xbc,0xb6,0xda,0x21,0x10,0xff,0xf3,0xd2,
+            0xcd,0x0c,0x13,0xec,0x5f,0x97,0x44,0x17,0xc4,0xa7,0x7e,0x3d,0x64,0x5d,0x19,0x73,
+            0x60,0x81,0x4f,0xdc,0x22,0x2a,0x90,0x88,0x46,0xee,0xb8,0x14,0xde,0x5e,0x0b,0xdb,
+            0xe0,0x32,0x3a,0x0a,0x49,0x06,0x24,0x5c,0xc2,0xd3,0xac,0x62,0x91,0x95,0xe4,0x79,
+            0xe7,0xc8,0x37,0x6d,0x8d,0xd5,0x4e,0xa9,0x6c,0x56,0xf4,0xea,0x65,0x7a,0xae,0x08,
+            0xba,0x78,0x25,0x2e,0x1c,0xa6,0xb4,0xc6,0xe8,0xdd,0x74,0x1f,0x4b,0xbd,0x8b,0x8a,
+            0x70,0x3e,0xb5,0x66,0x48,0x03,0xf6,0x0e,0x61,0x35,0x57,0xb9,0x86,0xc1,0x1d,0x9e,
+            0xe1,0xf8,0x98,0x11,0x69,0xd9,0x8e,0x94,0x9b,0x1e,0x87,0xe9,0xce,0x55,0x28,0xdf,
+            0x8c,0xa1,0x89,0x0d,0xbf,0xe6,0x42,0x68,0x41,0x99,0x2d,0x0f,0xb0,0x54,0xbb,0x16
+        };
+        return sbox[i & 0xff];
+    }
+
+    static uint8_t _gd_aes_rcon(int i) {
+        static const uint8_t rcon[8] = { 0x00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40 };
+        return rcon[i & 7];
+    }
+
+    static char _gd_b64_char(int i) {
+        static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        return tbl[i & 63];
+    }
+
+    static char _gd_cached_pass[256] = {0};
+    static size_t _gd_cached_pass_len = 0;
+    static uint8_t _gd_cached_dk[64] = {0};
+    static int _gd_has_cached_dk = 0;
+
+    static int _gd_cache_lookup(const char *pass, size_t pass_len, uint8_t *k_enc, uint8_t *k_mac) {
+        if (_gd_has_cached_dk && pass_len == _gd_cached_pass_len &&
+            pass_len < sizeof(_gd_cached_pass) && memcmp(pass, _gd_cached_pass, pass_len) == 0) {
+            memcpy(k_enc, _gd_cached_dk, 32);
+            memcpy(k_mac, _gd_cached_dk + 32, 32);
+            return 1;
+        }
+        return 0;
+    }
+
+    static void _gd_cache_store(const char *pass, size_t pass_len, const uint8_t *dk) {
+        if (pass_len < sizeof(_gd_cached_pass)) {
+            memcpy(_gd_cached_pass, pass, pass_len);
+            _gd_cached_pass_len = pass_len;
+            memcpy(_gd_cached_dk, dk, 64);
+            _gd_has_cached_dk = 1;
+        }
+    }
+}
+
+extern fn _gd_sha256_k(i: int) -> u32;
+extern fn _gd_aes_sbox(i: int) -> u8;
+extern fn _gd_aes_rcon(i: int) -> u8;
+extern fn _gd_b64_char(i: int) -> char;
+extern fn _gd_cache_lookup(pass: const char*, pass_len: usize, k_enc: u8*, k_mac: u8*) -> int;
+extern fn _gd_cache_store(pass: const char*, pass_len: usize, dk: const u8*);
+
+// ---- SHA-256 (FIPS 180-4) ----
+
+struct GdSha256 {
+    state: u32[8];
+    bitlen: u64;
+    data: u8[64];
+    datalen: usize;
+}
+
+fn gd_rotr32(x: u32, n: u32) -> u32 {
+    return (x >> n) | (x << (32 - n));
+}
+
+fn gd_sha256_transform(ctx: GdSha256*, d: const u8*) {
+    let m: u32[64];
+    for let i: int = 0; i < 16; i += 1 {
+        let j: int = i * 4;
+        m[i] = ((u32)d[j] << 24) | ((u32)d[j + 1] << 16) | ((u32)d[j + 2] << 8) | (u32)d[j + 3];
+    }
+    for let i: int = 16; i < 64; i += 1 {
+        let s0: u32 = gd_rotr32(m[i - 15], 7) ^ gd_rotr32(m[i - 15], 18) ^ (m[i - 15] >> 3);
+        let s1: u32 = gd_rotr32(m[i - 2], 17) ^ gd_rotr32(m[i - 2], 19) ^ (m[i - 2] >> 10);
+        m[i] = m[i - 16] + s0 + m[i - 7] + s1;
+    }
+
+    let a: u32 = ctx.state[0];
+    let b: u32 = ctx.state[1];
+    let c: u32 = ctx.state[2];
+    let d0: u32 = ctx.state[3];
+    let e: u32 = ctx.state[4];
+    let f: u32 = ctx.state[5];
+    let g: u32 = ctx.state[6];
+    let h: u32 = ctx.state[7];
+
+    for let i: int = 0; i < 64; i += 1 {
+        let S1: u32 = gd_rotr32(e, 6) ^ gd_rotr32(e, 11) ^ gd_rotr32(e, 25);
+        let ch: u32 = (e & f) ^ ((~e) & g);
+        let t1: u32 = h + S1 + ch + _gd_sha256_k(i) + m[i];
+        let S0: u32 = gd_rotr32(a, 2) ^ gd_rotr32(a, 13) ^ gd_rotr32(a, 22);
+        let maj: u32 = (a & b) ^ (a & c) ^ (b & c);
+        let t2: u32 = S0 + maj;
+        h = g; g = f; f = e; e = d0 + t1;
+        d0 = c; c = b; b = a; a = t1 + t2;
+    }
+
+    ctx.state[0] += a; ctx.state[1] += b; ctx.state[2] += c; ctx.state[3] += d0;
+    ctx.state[4] += e; ctx.state[5] += f; ctx.state[6] += g; ctx.state[7] += h;
+}
+
+fn gd_sha256_init(ctx: GdSha256*) {
+    ctx.datalen = 0;
+    ctx.bitlen = 0;
+    ctx.state[0] = (u32)0x6a09e667; ctx.state[1] = (u32)0xbb67ae85;
+    ctx.state[2] = (u32)0x3c6ef372; ctx.state[3] = (u32)0xa54ff53a;
+    ctx.state[4] = (u32)0x510e527f; ctx.state[5] = (u32)0x9b05688c;
+    ctx.state[6] = (u32)0x1f83d9ab; ctx.state[7] = (u32)0x5be0cd19;
+}
+
+fn gd_sha256_update(ctx: GdSha256*, data: const u8*, len: usize) {
+    for let i: usize = 0; i < len; i += 1 {
+        ctx.data[ctx.datalen] = data[i];
+        ctx.datalen += 1;
+        if ctx.datalen == 64 {
+            gd_sha256_transform(ctx, &ctx.data[0]);
+            ctx.bitlen += 512;
+            ctx.datalen = 0;
+        }
+    }
+}
+
+fn gd_sha256_final(ctx: GdSha256*, out: u8*) {
+    let i: usize = ctx.datalen;
+    ctx.bitlen += (u64)ctx.datalen * 8;
+    ctx.data[i] = (u8)0x80;
+    i += 1;
+    if i > 56 {
+        while i < 64 { ctx.data[i] = (u8)0; i += 1; }
+        gd_sha256_transform(ctx, &ctx.data[0]);
+        i = 0;
+    }
+    while i < 56 { ctx.data[i] = (u8)0; i += 1; }
+    for let j: int = 7; j >= 0; j -= 1 {
+        ctx.data[56 + (7 - j)] = (u8)((ctx.bitlen >> (j * 8)) & 0xff);
+    }
+    gd_sha256_transform(ctx, &ctx.data[0]);
+    for let k: int = 0; k < 8; k += 1 {
+        out[k * 4]     = (u8)((ctx.state[k] >> 24) & 0xff);
+        out[k * 4 + 1] = (u8)((ctx.state[k] >> 16) & 0xff);
+        out[k * 4 + 2] = (u8)((ctx.state[k] >> 8)  & 0xff);
+        out[k * 4 + 3] = (u8)(ctx.state[k] & 0xff);
+    }
+}
+
+// ---- HMAC-SHA256 & PBKDF2-HMAC-SHA256 ----
+
+fn gd_hmac_sha256(key: const u8*, key_len: usize, msg: const u8*, msg_len: usize, out: u8*) {
+    let k_pad: u8[64];
+    memset(&k_pad[0], 0, 64);
+    if key_len > 64 {
+        let s: GdSha256;
+        gd_sha256_init(&s);
+        gd_sha256_update(&s, key, key_len);
+        gd_sha256_final(&s, &k_pad[0]);
+    } else {
+        memcpy(&k_pad[0], key, key_len);
+    }
+
+    let ipad: u8[64];
+    let opad: u8[64];
+    for let i: int = 0; i < 64; i += 1 {
+        ipad[i] = k_pad[i] ^ 0x36;
+        opad[i] = k_pad[i] ^ 0x5c;
+    }
+
+    let inner: u8[32];
+    let s1: GdSha256;
+    gd_sha256_init(&s1);
+    gd_sha256_update(&s1, &ipad[0], 64);
+    gd_sha256_update(&s1, msg, msg_len);
+    gd_sha256_final(&s1, &inner[0]);
+
+    let s2: GdSha256;
+    gd_sha256_init(&s2);
+    gd_sha256_update(&s2, &opad[0], 64);
+    gd_sha256_update(&s2, &inner[0], 32);
+    gd_sha256_final(&s2, out);
+}
+
+fn gd_pbkdf2_hmac_sha256_64(pass: const char*, pass_len: usize, dk: u8*) {
+    let salt: const char* = "goosediary-e2ee-v1";
+    let salt_len: usize = 18;
+    let iters: u32 = 100000;
+
+    for let block: u32 = 1; block <= 2; block += 1 {
+        let salt_blk: u8[32];
+        memcpy(&salt_blk[0], salt, salt_len);
+        salt_blk[salt_len]     = (u8)((block >> 24) & 0xff);
+        salt_blk[salt_len + 1] = (u8)((block >> 16) & 0xff);
+        salt_blk[salt_len + 2] = (u8)((block >> 8)  & 0xff);
+        salt_blk[salt_len + 3] = (u8)(block & 0xff);
+
+        let u: u8[32];
+        let t: u8[32];
+        gd_hmac_sha256((u8*)pass, pass_len, &salt_blk[0], salt_len + 4, &u[0]);
+        memcpy(&t[0], &u[0], 32);
+        for let i: u32 = 1; i < iters; i += 1 {
+            gd_hmac_sha256((u8*)pass, pass_len, &u[0], 32, &u[0]);
+            for let j: int = 0; j < 32; j += 1 {
+                t[j] ^= u[j];
+            }
+        }
+        memcpy(dk + ((block - 1) * 32), &t[0], 32);
+    }
+}
+
+fn gd_derive_keys(pass: const char*, pass_len: usize, k_enc: u8*, k_mac: u8*) {
+    if _gd_cache_lookup(pass, pass_len, k_enc, k_mac) != 0 {
+        return;
+    }
+    let dk: u8[64];
+    gd_pbkdf2_hmac_sha256_64(pass, pass_len, &dk[0]);
+    memcpy(k_enc, &dk[0], 32);
+    memcpy(k_mac, &dk[32], 32);
+    _gd_cache_store(pass, pass_len, &dk[0]);
+}
+
+// ---- AES-256 (FIPS 197) + CTR Mode ----
+
+fn gd_xtime(x: u8) -> u8 {
+    return (u8)((x << 1) ^ (((x >> 7) & 1) * 0x1b));
+}
+
+fn gd_aes256_expand_key(key: const u8*, rk: u8*) {
+    memcpy(rk, key, 32);
+    for let i: int = 8; i < 60; i += 1 {
+        let t: u8[4];
+        memcpy(&t[0], rk + (i - 1) * 4, 4);
+        if (i % 8) == 0 {
+            let tmp: u8 = t[0];
+            t[0] = _gd_aes_sbox((int)t[1]) ^ _gd_aes_rcon(i / 8);
+            t[1] = _gd_aes_sbox((int)t[2]);
+            t[2] = _gd_aes_sbox((int)t[3]);
+            t[3] = _gd_aes_sbox((int)tmp);
+        } else if (i % 8) == 4 {
+            for let j: int = 0; j < 4; j += 1 {
+                t[j] = _gd_aes_sbox((int)t[j]);
+            }
+        }
+        for let j: int = 0; j < 4; j += 1 {
+            rk[i * 4 + j] = rk[(i - 8) * 4 + j] ^ t[j];
+        }
+    }
+}
+
+fn gd_aes256_encrypt_block(rk: const u8*, inp: const u8*, out: u8*) {
+    let s: u8[16];
+    for let i: int = 0; i < 16; i += 1 {
+        s[i] = inp[i] ^ rk[i];
+    }
+    for let r: int = 1; r <= 14; r += 1 {
+        for let i: int = 0; i < 16; i += 1 {
+            s[i] = _gd_aes_sbox((int)s[i]);
+        }
+        // ShiftRows
+        let t: u8 = s[1]; s[1] = s[5]; s[5] = s[9]; s[9] = s[13]; s[13] = t;
+        t = s[2]; s[2] = s[10]; s[10] = t;
+        t = s[6]; s[6] = s[14]; s[14] = t;
+        t = s[15]; s[15] = s[11]; s[11] = s[7]; s[7] = s[3]; s[3] = t;
+
+        if r < 14 {
+            // MixColumns
+            for let c: int = 0; c < 4; c += 1 {
+                let idx: int = c * 4;
+                let a: u8 = s[idx];
+                let b: u8 = s[idx + 1];
+                let c0: u8 = s[idx + 2];
+                let d: u8 = s[idx + 3];
+                let u: u8 = a ^ b ^ c0 ^ d;
+                s[idx]     ^= u ^ gd_xtime(a ^ b);
+                s[idx + 1] ^= u ^ gd_xtime(b ^ c0);
+                s[idx + 2] ^= u ^ gd_xtime(c0 ^ d);
+                s[idx + 3] ^= u ^ gd_xtime(d ^ a);
+            }
+        }
+        let k: const u8* = rk + r * 16;
+        for let i: int = 0; i < 16; i += 1 {
+            s[i] ^= k[i];
+        }
+    }
+    memcpy(out, &s[0], 16);
+}
+
+fn gd_aes256_ctr_xor(key: const u8*, iv: const u8*, inp: const u8*, out: u8*, len: usize) {
+    let rk: u8[240];
+    gd_aes256_expand_key(key, &rk[0]);
+    let ctr: u8[16];
+    let ks: u8[16];
+    memcpy(&ctr[0], iv, 16);
+
+    let off: usize = 0;
+    while off < len {
+        gd_aes256_encrypt_block(&rk[0], &ctr[0], &ks[0]);
+        let rem: usize = len - off;
+        let chunk: usize = (rem < 16) ? rem : 16;
+        for let i: usize = 0; i < chunk; i += 1 {
+            out[off + i] = inp[off + i] ^ ks[i];
+        }
+        off += chunk;
+        // Big-endian increment 128-bit counter (matches Java AES/CTR/NoPadding)
+        for let i: int = 15; i >= 0; i -= 1 {
+            ctr[i] += 1;
+            if ctr[i] != 0 { break; }
+        }
+    }
+}
+
+// ---- CSPRNG & Constant-time equality ----
+
+fn gd_fill_random(buf: u8*, n: usize) {
+    let f: FILE* = fopen("/dev/urandom", "rb");
+    if f != NULL {
+        if fread(buf, 1, n, f) == n {
+            fclose(f);
+            return;
+        }
+        fclose(f);
+    }
+    srand((u32)time(NULL) ^ (u32)getpid());
+    for let i: usize = 0; i < n; i += 1 {
+        buf[i] = (u8)(rand() & 0xff);
+    }
+}
+
+fn gd_ct_equal(a: const u8*, b: const u8*, n: usize) -> int {
+    let diff: u8 = 0;
+    for let i: usize = 0; i < n; i += 1 {
+        diff |= a[i] ^ b[i];
+    }
+    return (diff == 0) ? 1 : 0;
+}
+
+// ---- Public Binary Encrypt / Decrypt API ----
+
+fn gd_e2ee_encrypt_bytes(
+    plain: const u8*, plain_len: usize,
+    passphrase: const char*, pass_len: usize,
+    out_len: usize*
+) -> u8* {
+    let total: usize = 4 + 16 + plain_len + 32;
+    let buf: u8* = (u8*)malloc(total);
+    if buf == NULL { return NULL; }
+
+    let k_enc: u8[32];
+    let k_mac: u8[32];
+    gd_derive_keys(passphrase, pass_len, &k_enc[0], &k_mac[0]);
+
+    memcpy(buf, "GDE1", 4);
+    gd_fill_random(buf + 4, 16);
+    if plain_len > 0 {
+        gd_aes256_ctr_xor(&k_enc[0], buf + 4, plain, buf + 20, plain_len);
+    }
+    gd_hmac_sha256(&k_mac[0], 32, buf, 20 + plain_len, buf + 20 + plain_len);
+    *out_len = total;
+    return buf;
+}
+
+fn gd_e2ee_decrypt_bytes(
+    blob: const u8*, blob_len: usize,
+    passphrase: const char*, pass_len: usize,
+    out_len: usize*
+) -> u8* {
+    if blob == NULL || blob_len < 52 || memcmp(blob, "GDE1", 4) != 0 {
+        return NULL;
+    }
+    let cipher_len: usize = blob_len - 52;
+    let k_enc: u8[32];
+    let k_mac: u8[32];
+    let expected_tag: u8[32];
+    gd_derive_keys(passphrase, pass_len, &k_enc[0], &k_mac[0]);
+    gd_hmac_sha256(&k_mac[0], 32, blob, 20 + cipher_len, &expected_tag[0]);
+    if gd_ct_equal(&expected_tag[0], blob + 20 + cipher_len, 32) == 0 {
+        return NULL;
+    }
+
+    let plain: u8* = (u8*)malloc(cipher_len + 1);
+    if plain == NULL { return NULL; }
+    if cipher_len > 0 {
+        gd_aes256_ctr_xor(&k_enc[0], blob + 4, blob + 20, plain, cipher_len);
+    }
+    plain[cipher_len] = (u8)0;
+    *out_len = cipher_len;
+    return plain;
+}
+
+// ---- Base64 ----
+
+fn gd_b64_encode(inp: const u8*, len: usize) -> char* {
+    let olen: usize = 4 * ((len + 2) / 3);
+    let out: char* = (char*)malloc(olen + 1);
+    if out == NULL { return NULL; }
+    let j: usize = 0;
+    for let i: usize = 0; i < len; i += 3 {
+        let b0: u32 = (u32)inp[i];
+        let b1: u32 = (i + 1 < len) ? (u32)inp[i + 1] : 0;
+        let b2: u32 = (i + 2 < len) ? (u32)inp[i + 2] : 0;
+        let v: u32 = (b0 << 16) | (b1 << 8) | b2;
+        out[j] = _gd_b64_char((int)((v >> 18) & 63)); j += 1;
+        out[j] = _gd_b64_char((int)((v >> 12) & 63)); j += 1;
+        out[j] = (i + 1 < len) ? _gd_b64_char((int)((v >> 6) & 63)) : '='; j += 1;
+        out[j] = (i + 2 < len) ? _gd_b64_char((int)(v & 63)) : '='; j += 1;
+    }
+    out[j] = 0;
+    return out;
+}
+
+fn gd_b64_val(c: u8) -> int {
+    if c >= 'A' && c <= 'Z' { return (int)(c - 'A'); }
+    if c >= 'a' && c <= 'z' { return (int)(c - 'a' + 26); }
+    if c >= '0' && c <= '9' { return (int)(c - '0' + 52); }
+    if c == '+' { return 62; }
+    if c == '/' { return 63; }
+    return -1;
+}
+
+fn gd_b64_decode(inp: const char*, len: usize, out_len: usize*) -> u8* {
+    if (len % 4) != 0 { return NULL; }
+    let max_out: usize = (len / 4) * 3;
+    let out: u8* = (u8*)malloc(max_out + 1);
+    if out == NULL { return NULL; }
+    let j: usize = 0;
+    for let i: usize = 0; i < len; i += 4 {
+        let a: int = gd_b64_val((u8)inp[i]);
+        let b: int = gd_b64_val((u8)inp[i + 1]);
+        let c: int = (inp[i + 2] == '=') ? 0 : gd_b64_val((u8)inp[i + 2]);
+        let d: int = (inp[i + 3] == '=') ? 0 : gd_b64_val((u8)inp[i + 3]);
+        if a < 0 || b < 0 || c < 0 || d < 0 {
+            free(out);
+            return NULL;
+        }
+        let v: u32 = ((u32)a << 18) | ((u32)b << 12) | ((u32)c << 6) | (u32)d;
+        out[j] = (u8)((v >> 16) & 0xff); j += 1;
+        if inp[i + 2] != '=' { out[j] = (u8)((v >> 8) & 0xff); j += 1; }
+        if inp[i + 3] != '=' { out[j] = (u8)(v & 0xff); j += 1; }
+    }
+    *out_len = j;
+    return out;
+}
+
+// ---- Public Text Encrypt / Decrypt API ("GDE1:<base64>") ----
+
+fn gd_e2ee_encrypt_text(
+    plain: const char*, plain_len: usize,
+    passphrase: const char*, pass_len: usize
+) -> char* {
+    let blen: usize = 0;
+    let blob: u8* = gd_e2ee_encrypt_bytes((u8*)plain, plain_len, passphrase, pass_len, &blen);
+    if blob == NULL { return NULL; }
+    let b64: char* = gd_b64_encode(blob, blen);
+    free(blob);
+    if b64 == NULL { return NULL; }
+    let b64_len: usize = strlen(b64);
+    let res: char* = (char*)malloc(5 + b64_len + 1);
+    if res == NULL { free(b64); return NULL; }
+    memcpy(res, "GDE1:", 5);
+    memcpy(res + 5, b64, b64_len + 1);
+    free(b64);
+    return res;
+}
+
+fn gd_e2ee_decrypt_text(
+    enc_str: const char*, enc_len: usize,
+    passphrase: const char*, pass_len: usize,
+    out_len: usize*
+) -> char* {
+    if enc_str == NULL || enc_len < 5 || memcmp(enc_str, "GDE1:", 5) != 0 {
+        return NULL;
+    }
+    let blen: usize = 0;
+    let blob: u8* = gd_b64_decode(enc_str + 5, enc_len - 5, &blen);
+    if blob == NULL { return NULL; }
+    let plain: u8* = gd_e2ee_decrypt_bytes(blob, blen, passphrase, pass_len, out_len);
+    free(blob);
+    return (char*)plain;
+}
+
+// ---- Public File Encrypt / Decrypt API ----
+
+fn gd_read_all_file(path: const char*, out_len: usize*) -> u8* {
+    let f: FILE* = fopen(path, "rb");
+    if f == NULL { return NULL; }
+    fseek(f, 0, SEEK_END);
+    let sz: i64 = (i64)ftell(f);
+    if sz < 0 { fclose(f); return NULL; }
+    fseek(f, 0, SEEK_SET);
+    let buf: u8* = (u8*)malloc((usize)sz + 1);
+    if buf == NULL { fclose(f); return NULL; }
+    let n: usize = (sz > 0) ? fread(buf, 1, (usize)sz, f) : 0;
+    fclose(f);
+    *out_len = n;
+    return buf;
+}
+
+fn gd_e2ee_encrypt_file(src_path: const char*, dst_path: const char*, pass: const char*, pass_len: usize) -> int {
+    let plen: usize = 0;
+    let plain: u8* = gd_read_all_file(src_path, &plen);
+    if plain == NULL { return 0; }
+    let elen: usize = 0;
+    let enc: u8* = gd_e2ee_encrypt_bytes(plain, plen, pass, pass_len, &elen);
+    free(plain);
+    if enc == NULL { return 0; }
+    let out: FILE* = fopen(dst_path, "wb");
+    if out == NULL { free(enc); return 0; }
+    let ok: int = (fwrite(enc, 1, elen, out) == elen) ? 1 : 0;
+    fclose(out);
+    free(enc);
+    return ok;
+}
+
+fn gd_e2ee_decrypt_file_if_encrypted(path: const char*, pass: const char*, pass_len: usize) -> int {
+    let blen: usize = 0;
+    let blob: u8* = gd_read_all_file(path, &blen);
+    if blob == NULL { return 0; }
+    if blen < 4 || memcmp(blob, "GDE1", 4) != 0 {
+        free(blob);
+        return 1; // Plaintext file, leave as-is
+    }
+    if pass == NULL || pass_len == 0 {
+        free(blob);
+        return 0; // Encrypted file but no passphrase configured
+    }
+    let plen: usize = 0;
+    let plain: u8* = gd_e2ee_decrypt_bytes(blob, blen, pass, pass_len, &plen);
+    free(blob);
+    if plain == NULL { return 0; }
+    let out: FILE* = fopen(path, "wb");
+    if out == NULL { free(plain); return 0; }
+    let ok: int = (plen == 0 || fwrite(plain, 1, plen, out) == plen) ? 1 : 0;
+    fclose(out);
+    free(plain);
+    return ok;
+}

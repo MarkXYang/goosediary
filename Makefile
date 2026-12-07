@@ -1,4 +1,5 @@
 GOOSE      ?= /home/mark/code/goose/build/goose
+ZC         ?= /home/mark/code/Zen-C/zc
 CC         ?= cc
 CFLAGS     ?= -O2 -Wall -Wextra
 SQLITE_FLAGS := -O2 -DSQLITE_ENABLE_FTS5 -DSQLITE_THREADSAFE=1
@@ -11,7 +12,8 @@ SQLITE_SRC := third_party/sqlite/sqlite3.c
 SQLITE_OBJ := $(BUILD_DIR)/sqlite3.o
 SHIM_SRC   := core/c_shims/diary_shim.c
 SHIM_OBJ   := $(BUILD_DIR)/diary_shim.o
-CRYPTO_SRC := core/c_shims/diary_crypto.c
+CRYPTO_ZC  := core/c_shims/diary_crypto.zc
+CRYPTO_C   := $(BUILD_DIR)/diary_crypto.c
 CRYPTO_OBJ := $(BUILD_DIR)/diary_crypto.o
 RT_SRC     := $(BUILD_DIR)/goose_runtime.c
 RT_OBJ     := $(BUILD_DIR)/goose_runtime.o
@@ -39,8 +41,11 @@ $(SQLITE_OBJ): $(SQLITE_SRC) | $(BUILD_DIR)
 $(SHIM_OBJ): $(SHIM_SRC) core/c_shims/diary_shim.h core/c_shims/diary_crypto.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(CRYPTO_OBJ): $(CRYPTO_SRC) core/c_shims/diary_crypto.h | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -c $< -o $@
+$(CRYPTO_C): $(CRYPTO_ZC) core/c_shims/diary_crypto.h | $(BUILD_DIR)
+	$(ZC) transpile $< -o $@
+
+$(CRYPTO_OBJ): $(CRYPTO_C) | $(BUILD_DIR)
+	$(CC) -O2 -c $< -o $@
 
 $(RT_SRC): $(GOOSE) | $(BUILD_DIR)
 	$(GOOSE) --emit-runtime $@
