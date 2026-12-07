@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Soft drop shadow under diary book -->
+    <path
+        android:fillColor="#33000000"
+        android:pathData="M31,29 L75,29 C78.3,29 81,31.7 81,35 L81,77 C81,80.3 78.3,83 75,83 L31,83 C28.8,83 27,81.2 27,79 L27,33 C27,30.8 28.8,29 31,29 Z" />
+
+    <!-- Diary book cover (warm cream/white) -->
+    <path
+        android:fillColor="#FFF8F0"
+        android:pathData="M30,27 L74,27 C77.3,27 80,29.7 80,33 L80,75 C80,78.3 77.3,81 74,81 L30,81 C27.8,81 26,79.2 26,77 L26,31 C26,28.8 27.8,27 30,27 Z" />
+
+    <!-- Diary spine (teal accent) -->
+    <path
+        android:fillColor="#FF26A69A"
+        android:pathData="M30,27 L37,27 L37,81 L30,81 C27.8,81 26,79.2 26,77 L26,31 C26,28.8 27.8,27 30,27 Z" />
+
+    <!-- Bookmark ribbon at top right -->
+    <path
+        android:fillColor="#FFFF8F00"
+        android:pathData="M65,27 L73,27 L73,41 L69,37.5 L65,41 Z" />
+
+    <!-- Subtle journal lines on lower cover -->
+    <path
+        android:fillColor="#FFD8E2EC"
+        android:pathData="M43,66 L73,66 L73,68.5 L43,68.5 Z" />
+    <path
+        android:fillColor="#FFD8E2EC"
+        android:pathData="M43,72 L67,72 L67,74.5 L43,74.5 Z" />
+
+    <!-- Stylized Goose emblem (navy blue silhouette with orange beak) -->
+    <!-- Goose body & graceful neck -->
+    <path
+        android:fillColor="#FF123C73"
+        android:pathData="M43,58 C43,51 49,49 54,49 C56.5,49 58.2,47.5 58.2,44.5 C58.2,41.5 56.5,39.5 56.5,37 C56.5,34.2 58.7,32 61.5,32 C64.3,32 66.3,34.1 66.3,36.8 C66.3,39.2 64.8,41 63.3,42.3 C62.3,43.2 62.1,44.5 62.6,46 C64.2,47.2 66.8,48.8 68.5,51.2 C70.4,53.9 70.6,57.5 68.4,59.5 C66.2,61.5 62,62 56,62 L46,62 C44.2,62 43,60.3 43,58 Z" />
+
+    <!-- Goose wing highlight -->
+    <path
+        android:fillColor="#FF2E6DB4"
+        android:pathData="M48,57 C51,53 58,52.5 64,55.5 C61.5,58.8 54,59.5 48,57 Z" />
+
+    <!-- Goose eye -->
+    <path
+        android:fillColor="#FFFFF8F0"
+        android:pathData="M62.5,35.4 A1.1,1.1 0 1,0 62.5,37.6 A1.1,1.1 0 1,0 62.5,35.4 Z" />
+
+    <!-- Goose orange beak -->
+    <path
+        android:fillColor="#FFFF8F00"
+        android:pathData="M66,35.6 L72.2,37.1 L65.8,38.8 Z" />
+</vector>
