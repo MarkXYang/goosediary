@@ -24,7 +24,12 @@ goosediary/
 - **Phase 2 (Done):** Cloud & Private Cloud Sync — PostgreSQL-backed self-hosted sync server ([server/](server/README.md)) + S3-compatible media storage (Google Cloud Storage / MinIO / local disk) + bidirectional `goosediary sync` CLI.
 - **Phase 3 (Done):** Desktop GUI (`make gui` → `build/goosediary-gui`) built with **Goose + GTK4**, featuring live FTS5 search, multi-line editor, inline image thumbnails, video playback launch, and one-click cloud sync.
 - **Phase 4 (Done):** Android app ([android/](android/README.md)) built with **Kotlin + Jetpack Compose + SQLite3**, featuring Dark Mode, adaptive app icon, Photo/Video Picker, inline thumbnails, fullscreen photo & in-app video viewer, and bidirectional sync.
-- **Phase 5 (Done):** **End-to-End Encryption (GDE1)** (`PBKDF2-HMAC-SHA256` + `AES-256-CTR` + `HMAC-SHA256`) encrypting diary entries & media blobs before upload across Desktop CLI, GTK4 GUI, and Android — plus **Android PIN & Biometric App Lock**.
+- **Phase 5 (Done):** **End-to-End Encryption (GDE1)** (`PBKDF2-HMAC-SHA256` + `AES-256-CTR` + `HMAC-SHA256`, written in Zen-C `diary_crypto.zc` for Desktop and Kotlin `E2eeCrypto.kt` for Android) encrypting diary entries & media blobs before upload — plus **Android PIN & Biometric App Lock**.
+- **Phase 6 (Planned) — Trash & Restore:** `goosediary restore <id>` CLI command + Trash bin view in GTK4 Desktop GUI and Android to recover soft-deleted entries.
+- **Phase 7 (Planned) — Android Camera & Auto-Sync:** In-app camera photo/video capture + periodic background auto-sync (`WorkManager`) on Wi-Fi.
+- **Phase 8 (Planned) — Private Cloud HTTPS:** Automatic TLS reverse proxy (`Caddyfile`) in `server/docker-compose.yml` for secure remote sync over cellular/public Wi-Fi.
+- **Phase 9 (Planned) — Calendar & Mood View:** Monthly calendar picker, writing streaks, and mood timeline in both GTK4 Desktop GUI and Android.
+- **Phase 10 (Planned) — Desktop Packaging & Full Backup:** `make install` with Linux `.desktop` launcher (`goosediary.svg`), GTK4 dark mode toggle, and full-diary Markdown/ZIP backup export.
 
 ## Documentation
 - **[Usage Guide](docs/USAGE.md)** — Full command reference, media handling, `--json` scripting, and backup instructions.
