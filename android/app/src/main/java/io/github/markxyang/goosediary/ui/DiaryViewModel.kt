@@ -34,6 +34,15 @@ class DiaryViewModel(app: Application) : AndroidViewModel(app) {
     private val _isLocked = MutableStateFlow(prefs.getString("pin_hash", "").orEmpty().isNotEmpty())
     val isLocked: StateFlow<Boolean> = _isLocked.asStateFlow()
 
+    private val _autoSyncEnabled = MutableStateFlow(prefs.getBoolean("auto_sync_enabled", false))
+    val autoSyncEnabled: StateFlow<Boolean> = _autoSyncEnabled.asStateFlow()
+
+    private val _autoSyncWifiOnly = MutableStateFlow(prefs.getBoolean("auto_sync_wifi_only", true))
+    val autoSyncWifiOnly: StateFlow<Boolean> = _autoSyncWifiOnly.asStateFlow()
+
+    private val _autoSyncIntervalMin = MutableStateFlow(prefs.getLong("auto_sync_interval_min", 60L))
+    val autoSyncIntervalMin: StateFlow<Long> = _autoSyncIntervalMin.asStateFlow()
+
     private val _entries = MutableStateFlow<List<DiaryEntry>>(emptyList())
     val entries: StateFlow<List<DiaryEntry>> = _entries.asStateFlow()
 
@@ -104,6 +113,25 @@ class DiaryViewModel(app: Application) : AndroidViewModel(app) {
 
     fun lockIfEnabled() {
         if (_pinEnabled.value) _isLocked.value = true
+    }
+
+    fun updateAutoSync(enabled: Boolean, wifiOnly: Boolean, intervalMin: Long) {
+        prefs.edit()
+            .putBoolean("auto_sync_enabled", enabled)
+            .putBoolean("auto_sync_wifi_only", wifiOnly)
+            .putLong("auto_sync_interval_min", intervalMin)
+            .apply()
+        _autoSyncEnabled.value = enabled
+        _autoSyncWifiOnly.value = wifiOnly
+        _autoSyncIntervalMin.value = intervalMin
+        io.github.markxyang.goosediary.data.AutoSyncScheduler.apply(
+            getApplication(), enabled, wifiOnly, intervalMin
+        )
+        _statusMessage.value = if (enabled) {
+            "Auto-sync enabled (every ${intervalMin}m${if (wifiOnly) ", Wi-Fi only" else ""})."
+        } else {
+            "Auto-sync disabled."
+        }
     }
 
     fun clearStatus() {

@@ -5,9 +5,10 @@ Offline-first Android client for **goosediary** built with **Kotlin + Jetpack Co
 ## Features
 - **Offline-first SQLite database** with the exact same schema (`entries`, `tags`, `entry_tags`, `attachments`, `sync_state`).
 - **Live search** across titles, bodies, moods, and tags.
-- **Pictures & Videos:** Attach photos and videos via Android Photo Picker (`PickVisualMedia`), stored in content-addressed `media/<sha256>.<ext>` with SHA-256 deduplication.
+- **Pictures & Videos:** Attach photos and videos via Android Photo Picker (**Gallery**) OR capture directly in-app with the **Photo** / **Video** camera buttons (`FileProvider`), stored in content-addressed `media/<sha256>.<ext>` with SHA-256 deduplication.
 - **Inline photo thumbnails**, fullscreen image viewer, and **in-app video player** (`VideoView` + `MediaController`).
-- **Bidirectional Cloud / Private Cloud Sync** (`SyncClient.kt`) with Bearer token auth, last-write-wins, soft-delete tombstones, and media upload/download.
+- **Bidirectional Cloud / Private Cloud Sync** (`SyncClient.kt`) with E2EE (`GDE1`), Bearer token auth, last-write-wins, Trash & Restore, and optional **Background Auto-Sync** (`WorkManager` with Wi-Fi-only & 15m/1h/6h interval controls).
+- **Dark Mode & App Lock:** System/Light/Dark theme selector, adaptive launcher icon, and 4–6 digit PIN + Biometric unlock.
 
 ## Build & Install
 

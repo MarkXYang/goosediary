@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -91,6 +92,9 @@ fun GooseDiaryApp(vm: DiaryViewModel) {
     val pinEnabled by vm.pinEnabled.collectAsState()
     val biometricEnabled by vm.biometricEnabled.collectAsState()
     val isLocked by vm.isLocked.collectAsState()
+    val autoSyncEnabled by vm.autoSyncEnabled.collectAsState()
+    val autoSyncWifiOnly by vm.autoSyncWifiOnly.collectAsState()
+    val autoSyncIntervalMin by vm.autoSyncIntervalMin.collectAsState()
     val isSyncing by vm.isSyncing.collectAsState()
     val statusMsg by vm.statusMessage.collectAsState()
 
@@ -122,9 +126,13 @@ fun GooseDiaryApp(vm: DiaryViewModel) {
             themeMode = themeMode,
             pinEnabled = pinEnabled,
             biometricEnabled = biometricEnabled,
+            autoSyncEnabled = autoSyncEnabled,
+            autoSyncWifiOnly = autoSyncWifiOnly,
+            autoSyncIntervalMin = autoSyncIntervalMin,
             onThemeChange = vm::setThemeMode,
             onSetPin = vm::setPin,
             onSetBiometric = vm::setBiometricEnabled,
+            onUpdateAutoSync = vm::updateAutoSync,
             onDismiss = { showSyncSettings = false },
             onSave = { url, tok, key ->
                 vm.saveSyncConfig(url, tok, key)
@@ -323,10 +331,49 @@ private fun EntryEditorScreen(
     var previewAttachment by remember { mutableStateOf<DiaryAttachment?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
+    val context = LocalContext.current
+    var pendingCaptureUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCaptureFile by remember { mutableStateOf<File?>(null) }
+
+    fun createCaptureUri(prefix: String, ext: String): Uri {
+        val dir = File(context.cacheDir, "camera").apply { mkdirs() }
+        val file = File(dir, "${prefix}_${System.currentTimeMillis()}.$ext")
+        pendingCaptureFile = file
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        pendingCaptureUri = uri
+        return uri
+    }
+
     val mediaPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) onAttachUri(uri)
+    }
+
+    val photoCapture = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { ok ->
+        val uri = pendingCaptureUri
+        if (ok && uri != null) {
+            onAttachUri(uri)
+        } else {
+            pendingCaptureFile?.delete()
+        }
+        pendingCaptureUri = null
+        pendingCaptureFile = null
+    }
+
+    val videoCapture = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CaptureVideo()
+    ) { ok ->
+        val uri = pendingCaptureUri
+        if (ok && uri != null) {
+            onAttachUri(uri)
+        } else {
+            pendingCaptureFile?.delete()
+        }
+        pendingCaptureUri = null
+        pendingCaptureFile = null
     }
 
     if (showDeleteConfirm) {
@@ -423,24 +470,46 @@ private fun EntryEditorScreen(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 200.dp)
             )
 
+            Text(
+                text = "Pictures & Videos (${entry.attachments.size})",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = "Pictures & Videos (${entry.attachments.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                OutlinedButton(onClick = {
-                    mediaPicker.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                    )
-                }) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Attach Photo / Video")
+                OutlinedButton(
+                    onClick = {
+                        mediaPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    Text("Gallery", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = {
+                        val uri = createCaptureUri("photo", "jpg")
+                        photoCapture.launch(uri)
+                    },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    Text("Photo", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = {
+                        val uri = createCaptureUri("video", "mp4")
+                        videoCapture.launch(uri)
+                    },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    Text("Video", maxLines = 1)
                 }
             }
 
@@ -611,9 +680,13 @@ private fun SyncSettingsDialog(
     themeMode: ThemeMode,
     pinEnabled: Boolean,
     biometricEnabled: Boolean,
+    autoSyncEnabled: Boolean,
+    autoSyncWifiOnly: Boolean,
+    autoSyncIntervalMin: Long,
     onThemeChange: (ThemeMode) -> Unit,
     onSetPin: (String) -> Unit,
     onSetBiometric: (Boolean) -> Unit,
+    onUpdateAutoSync: (Boolean, Boolean, Long) -> Unit,
     onDismiss: () -> Unit,
     onSave: (String, String, String) -> Unit,
     onFullSync: () -> Unit
@@ -682,6 +755,43 @@ private fun SyncSettingsDialog(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Background auto-sync")
+                    Switch(
+                        checked = autoSyncEnabled,
+                        onCheckedChange = { onUpdateAutoSync(it, autoSyncWifiOnly, autoSyncIntervalMin) }
+                    )
+                }
+                if (autoSyncEnabled) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Wi-Fi only")
+                        Switch(
+                            checked = autoSyncWifiOnly,
+                            onCheckedChange = { onUpdateAutoSync(true, it, autoSyncIntervalMin) }
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        listOf(15L to "15m", 60L to "1h", 360L to "6h").forEach { (mins, lbl) ->
+                            FilterChip(
+                                selected = autoSyncIntervalMin == mins,
+                                onClick = { onUpdateAutoSync(true, autoSyncWifiOnly, mins) },
+                                label = { Text(lbl) }
+                            )
+                        }
+                    }
+                }
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
                 Text(

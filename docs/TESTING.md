@@ -124,8 +124,9 @@ Interactive OS-dependent features that require a desktop session:
   - S3-compatible upload/download verification against MinIO (private cloud) and Google Cloud Storage
 - **Phase 3 (Desktop GUI):**
   - Timeline rendering, search filtering, image thumbnail rendering, video playback launch
-7. **Android App (`android/`, Phase 4):**
+7. **Android App (`android/`, Phases 4–7):**
    - Build debug APK: `cd android && ./gradlew assembleDebug` → produces `app/build/outputs/apk/debug/app-debug.apk`.
    - Install on device/emulator: `adb install -r android/app/build/outputs/apk/debug/app-debug.apk`.
-   - Create an entry, attach a photo & video via **Attach Photo / Video**, verify inline thumbnail, fullscreen photo viewer, and in-app video playback.
-   - Open **Sync Settings** (gear icon), enter `http://<host-ip>:8080` and `<password>`, tap **Save & Full Sync** → verify entries and media sync cleanly with Desktop CLI / GTK4 GUI.
+   - Create an entry, attach media via **Gallery**, **Photo** (camera), and **Video** (camera), verify inline thumbnail, fullscreen photo viewer, and in-app video playback.
+   - Test **Trash & Restore**: delete an entry (confirm dialog), open the **Trash** icon in top bar, tap **Restore**, and verify it returns to the timeline.
+   - Open **Settings** (gear icon): test **Appearance** (System/Light/Dark), **E2EE Passphrase**, **Background auto-sync** (Wi-Fi only + 15m/1h/6h interval), and **App Lock** (PIN + Biometric).
