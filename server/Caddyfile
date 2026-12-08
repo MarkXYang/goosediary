@@ -1,0 +1,29 @@
+# goosediary Private Cloud HTTPS Reverse Proxy (Caddy 2)
+#
+# Usage:
+#   1. Point your domain's DNS A/AAAA record to your server IP
+#   2. Set DOMAIN=diary.yourdomain.com in server/.env
+#   3. Run: docker compose --profile https up -d --build
+#
+# For LAN-only testing with a self-signed certificate, set:
+#   DOMAIN=10.0.0.170
+# and uncomment `tls internal` below.
+
+{$DOMAIN:localhost} {
+    # Uncomment for LAN IP / self-signed internal CA:
+    # tls internal
+
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "no-referrer"
+    }
+
+    reverse_proxy sync-server:8080 {
+        # Support large video uploads & downloads
+        flush_interval -1
+    }
+}

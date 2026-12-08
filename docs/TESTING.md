@@ -130,3 +130,7 @@ Interactive OS-dependent features that require a desktop session:
    - Create an entry, attach media via **Gallery**, **Photo** (camera), and **Video** (camera), verify inline thumbnail, fullscreen photo viewer, and in-app video playback.
    - Test **Trash & Restore**: delete an entry (confirm dialog), open the **Trash** icon in top bar, tap **Restore**, and verify it returns to the timeline.
    - Open **Settings** (gear icon): test **Appearance** (System/Light/Dark), **E2EE Passphrase**, **Background auto-sync** (Wi-Fi only + 15m/1h/6h interval), and **App Lock** (PIN + Biometric).
+8. **Private Cloud HTTPS (`server/`, Phase 8):**
+   - Copy `server/.env.example` → `server/.env`, set `DOMAIN`, `POSTGRES_PASSWORD`, `GOOSEDIARY_TOKEN`.
+   - Start with `cd server && docker compose --profile https up -d --build`.
+   - Verify `curl https://<DOMAIN>/health` returns `{"status": "ok", "db": "postgresql", ...}` with valid TLS cert and `Strict-Transport-Security` header.

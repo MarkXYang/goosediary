@@ -36,6 +36,26 @@ services:
     volumes:
       - media_data:/data/media
 
+  # Optional automatic HTTPS reverse proxy (enable with: docker compose --profile https up -d)
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    restart: unless-stopped
+    depends_on:
+      - sync-server
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
 volumes:
   pg_data:
   media_data:
+  caddy_data:
+  caddy_config:

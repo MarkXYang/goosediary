@@ -6,8 +6,8 @@ Self-hosted sync server for `goosediary` supporting **PostgreSQL** (recommended 
 
 ```bash
 cd server
-export POSTGRES_PASSWORD="pick-a-strong-password"
-export GOOSEDIARY_TOKEN="pick-a-sync-bearer-token"
+cp .env.example .env
+# Edit .env and set strong POSTGRES_PASSWORD and GOOSEDIARY_TOKEN
 docker compose up -d --build
 ```
 
@@ -15,6 +15,21 @@ Verify it is running:
 ```bash
 curl http://localhost:8080/health
 ```
+
+## Enable Automatic HTTPS (Caddy + Let's Encrypt)
+
+To sync securely from your Android phone over cellular or public Wi-Fi:
+1. Point a domain (e.g., `diary.yourdomain.com`) to your server's public IP (ports `80` and `443` open).
+2. Set `DOMAIN=diary.yourdomain.com` in `server/.env`.
+3. Start with the `https` profile:
+   ```bash
+   docker compose --profile https up -d --build
+   ```
+4. Verify HTTPS:
+   ```bash
+   curl https://diary.yourdomain.com/health
+   ```
+5. Point Desktop CLI, GTK4 GUI, and Android to `https://diary.yourdomain.com` (combine with **E2EE Passphrase** for zero-knowledge storage!).
 
 ## Using Google Cloud Storage (GCS) for Pictures & Videos
 
